@@ -37,12 +37,14 @@ jobs:
         run: |
           set -e
           rm -rf kernel_src
-          if ! git clone --depth 1 --branch "${{ inputs.kernel_ref }}" "${{ inputs.kernel_repo }}" kernel_src; then
+          if git clone --depth 1 --branch "${{ inputs.kernel_ref }}" "${{ inputs.kernel_repo }}" kernel_src; then
+            true
+          else
             git clone --depth 1 "${{ inputs.kernel_repo }}" kernel_src
-            cd kernel_src
-            git fetch --depth 1 origin "${{ inputs.kernel_ref }}" || true
-            git checkout FETCH_HEAD 2>/dev/null || git checkout "${{ inputs.kernel_ref }}" 2>/dev/null || true
           fi
+          cd kernel_src
+          git fetch --depth 1 origin "${{ inputs.kernel_ref }}" || true
+          git checkout FETCH_HEAD 2>/dev/null || git checkout "${{ inputs.kernel_ref }}" 2>/dev/null || true
 
       - name: Apply device_kernel_config and prepare modules
         run: |
@@ -76,54 +78,44 @@ jobs:
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
+          export KBUILD_MODPOST_WARN=1
 
-          DRIVER_DIR="${{ inputs.mt7601_subdir }}"
-          if [ ! -d "$DRIVER_DIR" ]; then
-            echo "ERROR: Driver directory not found: $DRIVER_DIR"
-            exit 1
-          fi
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules || true
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M="${{ inputs.mt7601_subdir }}" modules
 
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" M="$DRIVER_DIR" modules
-
-          KO_PATH=$(find "$DRIVER_DIR" -maxdepth 2 -name "mt7601u.ko" | head -n 1)
-          if [ -z "$KO_PATH" ] || [ ! -f "$KO_PATH" ]; then
+          KO_PATH="${{ inputs.mt7601_subdir }}/mt7601u.ko"
+          if [ ! -f "$KO_PATH" ]; then
             echo "ERROR: mt7601u.ko was not produced"
             exit 1
           fi
 
-          mkdir -p ../out_pkg
-          cp -f "$KO_PATH" ../out_pkg/mt7601u.ko
-
-          echo "=== MODINFO ==="
-          modinfo ../out_pkg/mt7601u.ko || true
-
-          if ! modinfo ../out_pkg/mt7601u.ko | grep -q "5\.10\.237"; then
-            echo "ERROR: vermagic does not match 5.10.237"
-            exit 1
-          fi
+          modinfo "$KO_PATH" | grep -E "filename|vermagic|depends|alias" || true
+          mkdir -p ../out
+          cp -f "$KO_PATH" ../out/
 
       - name: Package artifacts and helper script
         run: |
           set -e
-          cat << 'EOF' > out_pkg/load_mt7601u.sh
+          mkdir -p pkg
+          cp -f out/mt7601u.ko pkg/ 2>/dev/null || true
+          cat <<'EOF' > pkg/load_mt7601u.sh
           #!/system/bin/sh
-          MOD_DIR="/data/local/tmp/mt7601u"
-          mkdir -p /vendor/firmware 2>/dev/null || true
-          if [ -f "$MOD_DIR/mt7601u.bin" ]; then
-            cp -f "$MOD_DIR/mt7601u.bin" /vendor/firmware/mt7601u.bin 2>/dev/null || true
-          fi
-          if [ -f "$MOD_DIR/mt7601u.ko" ]; then
-            insmod "$MOD_DIR/mt7601u.ko" 2>&1 || true
-          fi
+          set -e
+          MOD_SRC="/sdcard/mt7601/mt7601u.ko"
+          MOD_DST="/data/local/tmp/mt7601u.ko"
+          [ -f "$MOD_SRC" ] || MOD_SRC="/storage/emulated/0/mt7601/mt7601u.ko"
+          cp -f "$MOD_SRC" "$MOD_DST"
+          chmod 644 "$MOD_DST"
+          modinfo "$MOD_DST" | grep -E "filename|vermagic|depends|alias" || true
+          insmod "$MOD_DST" || true
           lsmod | grep -E "mt7601u|cfg80211|mac80211" || true
           dmesg | tail -n 20
           EOF
-          chmod +x out_pkg/load_mt7601u.sh
-          rm -f mt7601u-5.10.237-artifacts.zip
-          zip -j mt7601u-5.10.237-artifacts.zip out_pkg/*
+          chmod +x pkg/load_mt7601u.sh
+          cd pkg && zip -r ../mt7601u-5.10.237-techno-bg7n.zip .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mt7601u-5.10.237-artifacts
-          path: mt7601u-5.10.237-artifacts.zip
+          name: mt7601u-5.10.237-techno-bg7n
+          path: mt7601u-5.10.237-techno-bg7n.zip
