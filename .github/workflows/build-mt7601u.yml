@@ -75,7 +75,7 @@ jobs:
           PY
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
 
       - name: Build mt7601u.ko
         run: |-
