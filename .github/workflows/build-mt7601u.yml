@@ -61,6 +61,7 @@ jobs:
               "CONFIG_MODULE_SIG_ALL",
               "CONFIG_MODULE_SIG_FORCE",
               "CONFIG_LOCALVERSION_AUTO",
+              "CONFIG_ARM64_LSE_ATOMICS",
           ]
           lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
           lines += [
@@ -71,6 +72,7 @@ jobs:
               "CONFIG_WLAN=y",
               "CONFIG_WLAN_VENDOR_MEDIATEK=y",
               "CONFIG_MT7601U=m",
+              "# CONFIG_ARM64_LSE_ATOMICS is not set",
               "# CONFIG_TRIM_UNUSED_KSYMS is not set",
               "# CONFIG_WERROR is not set",
               "# CONFIG_MODULE_SIG is not set",
@@ -84,29 +86,17 @@ jobs:
           make ARCH=arm64 LLVM=1 olddefconfig
           grep -q '^CONFIG_MT7601U=m$' .config || echo "CONFIG_MT7601U=m" >> .config
           grep -q '^CONFIG_WLAN_VENDOR_MEDIATEK=' .config || echo "CONFIG_WLAN_VENDOR_MEDIATEK=y" >> .config
-          grep -E "CONFIG_(MT7601U|MAC80211|CFG80211|WLAN_VENDOR_MEDIATEK)=" .config || true
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare || true
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
       - name: Build mt7601u.ko
         run: |-
           set -e
           cd kernel_src
-
-          echo "=== فحص وجود سورس mt7601u ==="
-          ls -la drivers/net/wireless/mediatek/mt7601u/ 2>&1 || echo "المجلد غير موجود!"
-          find drivers/net/wireless -iname "*mt7601u*" 2>&1 || echo "لا توجد ملفات mt7601u بالكيرنل"
-
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
-
-          if [ ! -f "scripts/mod/elfconfig.h" ]; then
-            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/elfconfig.h || true
-          fi
-          if [ ! -x "scripts/mod/modpost" ]; then
-            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/modpost || true
-          fi
 
           touch Module.symvers
           make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 CONFIG_MT7601U=m M=drivers/net/wireless/mediatek/mt7601u modules
