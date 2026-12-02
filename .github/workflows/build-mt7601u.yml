@@ -2,58 +2,35 @@ name: Build MT7601U for 5.10.237 (TECNO BG7n)
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_repo:
-        description: "Kernel source git URL (compatible with 5.10.237-android12-9)"
-        required: true
-        default: "https://android.googlesource.com/kernel/common"
-      kernel_ref:
-        description: "Branch, tag, or commit matching 5.10.237-android12-9"
-        required: true
-        default: "android12-5.10.237"
-      mt7601_subdir:
-        description: "Driver path inside kernel source"
-        required: true
-        default: "drivers/net/wireless/mediatek/mt7601u"
 
 jobs:
   build-mt7601u:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (with device_kernel_config)
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install required packages and check clang version
+      - name: Install build tools
         run: |
           set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             git bc bison flex libssl-dev libelf-dev make rsync \
             clang lld llvm python3 cpio zip ca-certificates
-          clang --version || true
-          ld.lld --version || true
 
-      - name: Clone kernel source (5.10.237 target)
+      - name: Clone kernel 5.10.237 source
         run: |
           set -e
           rm -rf kernel_src
-          if git clone --depth 1 --branch "${{ inputs.kernel_ref }}" "${{ inputs.kernel_repo }}" kernel_src; then
-            true
-          else
-            git clone --depth 1 "${{ inputs.kernel_repo }}" kernel_src
-          fi
-          cd kernel_src
-          git fetch --depth 1 origin "${{ inputs.kernel_ref }}" || true
-          git checkout FETCH_HEAD 2>/dev/null || git checkout "${{ inputs.kernel_ref }}" 2>/dev/null || true
+          git clone --depth 1 --branch android12-5.10.237 https://android.googlesource.com/kernel/common kernel_src
 
-      - name: Apply device_kernel_config and prepare modules
+      - name: Configure kernel and prepare modules
         run: |
           set -e
           if [ ! -f device_kernel_config ]; then
-            echo "ERROR: device_kernel_config not found in repository root"
+            echo "ERROR: device_kernel_config not found"
             exit 1
           fi
-
           cp -f device_kernel_config kernel_src/.config
           cd kernel_src
           export ARCH=arm64
@@ -77,10 +54,9 @@ p.write_text("\n".join(lines) + "\n")
 PY
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          grep -E "CONFIG_(MT7601U|MAC80211|CFG80211|MODVERSIONS)=" .config || true
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
-      - name: Build mt7601u.ko and verify vermagic (5.10.237)
+      - name: Build mt7601u.ko
         run: |
           set -e
           cd kernel_src
@@ -90,12 +66,11 @@ PY
           export KBUILD_MODPOST_WARN=1
 
           touch Module.symvers
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M="${{ inputs.mt7601_subdir }}" modules || true
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules || true
 
-          KO_PATH="${{ inputs.mt7601_subdir }}/mt7601u.ko"
+          KO_PATH="drivers/net/wireless/mediatek/mt7601u/mt7601u.ko"
           if [ ! -f "$KO_PATH" ]; then
-            echo "=== Files inside ${{ inputs.mt7601_subdir }} ==="
-            ls -la "${{ inputs.mt7601_subdir }}" || true
+            ls -la drivers/net/wireless/mediatek/mt7601u || true
             echo "ERROR: mt7601u.ko was not produced"
             exit 1
           fi
@@ -104,14 +79,13 @@ PY
           mkdir -p ../out
           cp -f "$KO_PATH" ../out/
 
-      - name: Package artifacts and helper script
+      - name: Package mt7601u.ko and load_mt7601u.sh
         run: |
           set -e
           mkdir -p pkg
-          cp -f out/mt7601u.ko pkg/ 2>/dev/null || true
+          cp -f out/mt7601u.ko pkg/
           cat <<'EOF' > pkg/load_mt7601u.sh
           #!/system/bin/sh
-          set -e
           MOD_SRC="/sdcard/mt7601/mt7601u.ko"
           MOD_DST="/data/local/tmp/mt7601u.ko"
           [ -f "$MOD_SRC" ] || MOD_SRC="/storage/emulated/0/mt7601/mt7601u.ko"
