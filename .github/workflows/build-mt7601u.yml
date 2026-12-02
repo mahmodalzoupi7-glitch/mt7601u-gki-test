@@ -8,6 +8,16 @@ on:
         required: false
         default: ''
         type: string
+      kernel_ref:
+        description: 'فرع أو tag في مستودع kernel/common (الافتراضي: android12-5.10)'
+        required: false
+        default: 'android12-5.10'
+        type: string
+      strict_version:
+        description: 'فرض فشل البناء إذا لم يبدأ KERNELRELEASE بـ 5.10.237 (true/false)'
+        required: false
+        default: 'false'
+        type: boolean
 
 jobs:
   build-mt7601u:
@@ -22,11 +32,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm gcc python3 cpio zip ca-certificates
 
-      - name: Clone kernel 5.10 source
+      - name: Clone kernel source
         run: |-
           set -e
           rm -rf kernel_src
-          git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src
+          git clone --depth 1 --branch "${{ inputs.kernel_ref }}" https://android.googlesource.com/kernel/common kernel_src
 
       - name: Configure and prepare kernel
         run: |-
@@ -52,6 +62,9 @@ jobs:
           p = Path(".config")
           drop_keys = [
               "CONFIG_MT7601U",
+              "CONFIG_CFG80211",
+              "CONFIG_MAC80211",
+              "CONFIG_USB",
               "CONFIG_MODVERSIONS",
               "CONFIG_FW_LOADER",
               "CONFIG_UNUSED_KSYMS_WHITELIST",
@@ -61,9 +74,11 @@ jobs:
               "CONFIG_MODULE_SIG_ALL",
               "CONFIG_MODULE_SIG_FORCE",
               "CONFIG_LOCALVERSION_AUTO",
-              "CONFIG_ARM64_LSE_ATOMICS",
           ]
-          lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
+          lines = [
+              l for l in p.read_text().splitlines()
+              if not any(l.startswith(k + "=") or l.startswith("# " + k + " ") for k in drop_keys)
+          ]
           lines += [
               "# CONFIG_MODVERSIONS is not set",
               "CONFIG_FW_LOADER=y",
@@ -71,8 +86,10 @@ jobs:
               "CONFIG_WIRELESS=y",
               "CONFIG_WLAN=y",
               "CONFIG_WLAN_VENDOR_MEDIATEK=y",
+              "CONFIG_USB=y",
+              "CONFIG_CFG80211=m",
+              "CONFIG_MAC80211=m",
               "CONFIG_MT7601U=m",
-              "# CONFIG_ARM64_LSE_ATOMICS is not set",
               "# CONFIG_TRIM_UNUSED_KSYMS is not set",
               "# CONFIG_WERROR is not set",
               "# CONFIG_MODULE_SIG is not set",
@@ -84,22 +101,42 @@ jobs:
           printf '%s' "${{ inputs.device_localversion }}" > localversion
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          grep -q '^CONFIG_MT7601U=m$' .config || echo "CONFIG_MT7601U=m" >> .config
-          grep -q '^CONFIG_WLAN_VENDOR_MEDIATEK=' .config || echo "CONFIG_WLAN_VENDOR_MEDIATEK=y" >> .config
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" prepare
+          grep -E '^CONFIG_(MT7601U|MAC80211|CFG80211|USB)=' .config || true
+          grep -q '^CONFIG_MT7601U=m$' .config || { echo "ERROR: CONFIG_MT7601U=m not active after olddefconfig"; exit 1; }
+
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
-      - name: Build mt7601u.ko
+          KREL="$(make -s ARCH=arm64 LLVM=1 kernelrelease)"
+          echo "KERNELRELEASE=$KREL"
+          if [ "${{ inputs.strict_version }}" = "true" ]; then
+            case "$KREL" in
+              5.10.237*) ;;
+              *) echo "ERROR: kernel version mismatch: $KREL"; exit 1 ;;
+            esac
+          fi
+
+      - name: Build modules
         run: |-
           set -e
           cd kernel_src
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
-          export KBUILD_MODPOST_WARN=1
 
           touch Module.symvers
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 CONFIG_MT7601U=m M=drivers/net/wireless/mediatek/mt7601u modules
+          mkdir -p ../out
+
+          if grep -q '^CONFIG_CFG80211=m$' .config; then
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=net/wireless modules
+            [ -f "net/wireless/cfg80211.ko" ] && cp -f net/wireless/cfg80211.ko ../out/
+          fi
+
+          if grep -q '^CONFIG_MAC80211=m$' .config; then
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=net/mac80211 modules
+            [ -f "net/mac80211/mac80211.ko" ] && cp -f net/mac80211/mac80211.ko ../out/
+          fi
+
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
           KO_PATH="drivers/net/wireless/mediatek/mt7601u/mt7601u.ko"
           if [ ! -f "$KO_PATH" ]; then
@@ -108,26 +145,35 @@ jobs:
             exit 1
           fi
 
-          modinfo "$KO_PATH" | grep -E "filename|vermagic|depends|alias" || true
-          mkdir -p ../out
           cp -f "$KO_PATH" ../out/
 
-      - name: Package mt7601u.ko and load_mt7601u.sh
+      - name: Package modules and load_mt7601u.sh
         run: |-
           set -e
           mkdir -p pkg
-          cp -f out/mt7601u.ko pkg/
+          cp -f out/*.ko pkg/
           cat <<'EOF' > pkg/load_mt7601u.sh
           #!/system/bin/sh
-          MOD_SRC="/sdcard/mt7601/mt7601u.ko"
-          MOD_DST="/data/local/tmp/mt7601u.ko"
-          [ -f "$MOD_SRC" ] || MOD_SRC="/storage/emulated/0/mt7601/mt7601u.ko"
-          cp -f "$MOD_SRC" "$MOD_DST"
-          chmod 644 "$MOD_DST"
-          modinfo "$MOD_DST" | grep -E "filename|vermagic|depends|alias" || true
-          insmod "$MOD_DST" || true
+          SRC_DIR="/sdcard/mt7601"
+          [ -d "$SRC_DIR" ] || SRC_DIR="/storage/emulated/0/mt7601"
+          DST_DIR="/data/local/tmp/mt7601_pkg"
+          mkdir -p "$DST_DIR"
+          cp -f "$SRC_DIR"/*.ko "$DST_DIR"/ 2>/dev/null || true
+          chmod 644 "$DST_DIR"/*.ko 2>/dev/null || true
+          echo "=== device uname -r ==="
+          uname -r
+          for m in cfg80211.ko mac80211.ko mt7601u.ko; do
+            if [ -f "$DST_DIR/$m" ]; then
+              echo "=== vermagic in $m ==="
+              strings "$DST_DIR/$m" 2>/dev/null | grep "vermagic=" || true
+              echo "=== insmod $m ==="
+              insmod "$DST_DIR/$m" || true
+            fi
+          done
+          echo "=== lsmod ==="
           lsmod | grep -E "mt7601u|cfg80211|mac80211" || true
-          dmesg | tail -n 20
+          echo "=== dmesg tail ==="
+          dmesg | tail -n 25
           EOF
           chmod +x pkg/load_mt7601u.sh
           cd pkg && zip -r ../mt7601u-5.10.237-techno-bg7n.zip .
