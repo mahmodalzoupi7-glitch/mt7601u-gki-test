@@ -14,9 +14,7 @@ jobs:
         run: |
           set -e
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends \
-            git bc bison flex libssl-dev libelf-dev make rsync \
-            clang lld llvm python3 cpio zip ca-certificates
+          sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm python3 cpio zip ca-certificates
 
       - name: Clone kernel 5.10.237 source
         run: |
@@ -38,20 +36,12 @@ jobs:
           export LLVM_IAS=1
 
           python3 - <<'PY'
-from pathlib import Path
-p = Path(".config")
-lines = [l for l in p.read_text().splitlines() if not any(k in l for k in [
-    "CONFIG_MT7601U", "CONFIG_MAC80211", "CONFIG_CFG80211", "CONFIG_MODVERSIONS", "CONFIG_FW_LOADER"
-])]
-lines += [
-    "CONFIG_MODVERSIONS=y",
-    "CONFIG_FW_LOADER=y",
-    "CONFIG_CFG80211=m",
-    "CONFIG_MAC80211=m",
-    "CONFIG_MT7601U=m",
-]
-p.write_text("\n".join(lines) + "\n")
-PY
+          from pathlib import Path
+          p = Path(".config")
+          lines = [l for l in p.read_text().splitlines() if not any(k in l for k in ["CONFIG_MT7601U", "CONFIG_MAC80211", "CONFIG_CFG80211", "CONFIG_MODVERSIONS", "CONFIG_FW_LOADER"])]
+          lines += ["CONFIG_MODVERSIONS=y", "CONFIG_FW_LOADER=y", "CONFIG_CFG80211=m", "CONFIG_MAC80211=m", "CONFIG_MT7601U=m"]
+          p.write_text("\n".join(lines) + "\n")
+          PY
 
           make ARCH=arm64 LLVM=1 olddefconfig
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
