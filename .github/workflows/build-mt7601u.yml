@@ -20,38 +20,8 @@ jobs:
           sudo apt-get install -y \
             git bc bison flex libssl-dev make libelf-dev \
             wget curl cpio kmod zstd unzip python3 tar xz-utils \
-            libncurses5 libncurses-dev file binutils-aarch64-linux-gnu
-
-      - name: Setup Android Clang toolchain
-        run: |
-          set -e
-          rm -rf ~/toolchain
-          mkdir -p ~/toolchain
-
-          ARCHIVE_URL="https://googlesource.com"
-          if curl -fsSLI "$ARCHIVE_URL" >/dev/null 2>&1; then
-            curl -fSL "$ARCHIVE_URL" -o ~/toolchain/clang.tar.gz
-            tar -xzf ~/toolchain/clang.tar.gz -C ~/toolchain
-          else
-            git clone --depth=1 https://googlesource.com ~/toolchain/clang-repo
-          fi
-
-          CLANG_BIN=""
-          for candidate in $(find ~/toolchain -maxdepth 5 -name "clang" -type f 2>/dev/null); do
-            dir=$(dirname "$candidate")
-            if [ -x "$dir/ld.lld" ] || [ -x "$dir/llvm-ar" ]; then
-              CLANG_BIN="$dir"
-              break
-            fi
-          done
-
-          if [ -z "$CLANG_BIN" ]; then
-            CLANG_BIN=$(find ~/toolchain -maxdepth 5 -name "clang" -type f 2>/dev/null | head -n 1 | xargs -r dirname)
-          fi
-
-          test -n "$CLANG_BIN"
-          "$CLANG_BIN/clang" --version
-          echo "CLANG_BIN=$CLANG_BIN" >> $GITHUB_ENV
+            libncurses5 libncurses-dev file binutils-aarch64-linux-gnu \
+            clang lld llvm
 
       - name: Clone android12-5.10 kernel source
         run: |
@@ -68,7 +38,6 @@ jobs:
           set -e
           cp "${{ github.workspace }}/device_kernel_config" ~/kernel_src/.config
           cd ~/kernel_src
-          export PATH="$CLANG_BIN:$PATH"
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CLANG_TRIPLE=aarch64-linux-gnu-
 
@@ -127,7 +96,6 @@ jobs:
         run: |
           set -e
           cd ~/kernel_src
-          export PATH="$CLANG_BIN:$PATH"
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CLANG_TRIPLE=aarch64-linux-gnu-
 
