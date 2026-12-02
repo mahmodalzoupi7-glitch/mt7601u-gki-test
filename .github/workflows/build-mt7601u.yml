@@ -20,53 +20,54 @@ jobs:
   build-mt7601u:
     runs-on: ubuntu-latest
     steps:
-      - name: Install required packages
+      - name: Checkout repository (with device_kernel_config)
+        uses: actions/checkout@v4
+
+      - name: Install required packages and check clang version
         run: |
           set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
-            git bc bison flex libssl-dev libelf-dev make \
+            git bc bison flex libssl-dev libelf-dev make rsync \
             clang lld llvm python3 cpio zip ca-certificates
+          clang --version || true
+          ld.lld --version || true
 
-      - name: Clone kernel source safely
+      - name: Clone kernel source (5.10.237 target)
         run: |
           set -e
           rm -rf kernel_src
           if ! git clone --depth 1 --branch "${{ inputs.kernel_ref }}" "${{ inputs.kernel_repo }}" kernel_src; then
-            echo "Branch/tag direct clone fallback: cloning repo and checking out ref..."
             git clone --depth 1 "${{ inputs.kernel_repo }}" kernel_src
             cd kernel_src
             git fetch --depth 1 origin "${{ inputs.kernel_ref }}" || true
             git checkout FETCH_HEAD 2>/dev/null || git checkout "${{ inputs.kernel_ref }}" 2>/dev/null || true
           fi
 
-      - name: Configure kernel (.config) and prepare headers
+      - name: Apply device_kernel_config and prepare modules
         run: |
           set -e
+          if [ ! -f device_kernel_config ]; then
+            echo "ERROR: device_kernel_config not found in repository root"
+            exit 1
+          fi
+
+          cp -f device_kernel_config kernel_src/.config
           cd kernel_src
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
 
-          if [ -f arch/arm64/configs/gki_defconfig ]; then
-            make ARCH=arm64 LLVM=1 gki_defconfig
-          elif [ -f arch/arm64/configs/defconfig ]; then
-            make ARCH=arm64 LLVM=1 defconfig
-          else
-            make ARCH=arm64 LLVM=1 tinyconfig
-          fi
-
-          # Enable required options safely if scripts/config exists
           if [ -x scripts/config ]; then
             scripts/config --enable MODVERSIONS || true
             scripts/config --enable FW_LOADER || true
-            scripts/config --enable CFG80211 || true
-            scripts/config --enable MAC80211 || true
+            scripts/config --module CFG80211 || true
+            scripts/config --module MAC80211 || true
             scripts/config --module MT7601U || true
           fi
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" prepare modules_prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
       - name: Build mt7601u.ko and verify vermagic (5.10.237)
         run: |
@@ -97,7 +98,7 @@ jobs:
           modinfo ../out_pkg/mt7601u.ko || true
 
           if ! modinfo ../out_pkg/mt7601u.ko | grep -q "5\.10\.237"; then
-            echo "ERROR: vermagic does not contain 5.10.237"
+            echo "ERROR: vermagic does not match 5.10.237"
             exit 1
           fi
 
