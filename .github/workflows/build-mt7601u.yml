@@ -62,6 +62,10 @@ jobs:
           p = Path(".config")
           drop_keys = [
               "CONFIG_MT7601U",
+              "CONFIG_CFG80211",
+              "CONFIG_MAC80211",
+              "CONFIG_USB",
+              "CONFIG_USB_SUPPORT",
               "CONFIG_MODVERSIONS",
               "CONFIG_FW_LOADER",
               "CONFIG_UNUSED_KSYMS_WHITELIST",
@@ -83,6 +87,10 @@ jobs:
               "CONFIG_WIRELESS=y",
               "CONFIG_WLAN=y",
               "CONFIG_WLAN_VENDOR_MEDIATEK=y",
+              "CONFIG_USB_SUPPORT=y",
+              "CONFIG_USB=y",
+              "CONFIG_CFG80211=m",
+              "CONFIG_MAC80211=m",
               "CONFIG_MT7601U=m",
               "# CONFIG_TRIM_UNUSED_KSYMS is not set",
               "# CONFIG_WERROR is not set",
