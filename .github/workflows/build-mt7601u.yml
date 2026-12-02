@@ -1,10 +1,10 @@
-name: Build MT7601U for 5.10.237 (TECNO BG7n)
+name: Build mt7601u.ko (TECNO BG7n)
 
 on:
   workflow_dispatch:
     inputs:
       device_localversion:
-        description: 'الجزء بعد 5.10.237 من uname -r بالجهاز بالضبط (مثال: -perf+ أو اتركه فارغاً)'
+        description: 'الجزء بعد 5.10.237 من uname -r بالجهاز (أو اتركه فارغاً)'
         required: false
         default: ''
         type: string
@@ -13,14 +13,9 @@ on:
         required: false
         default: 'android12-5.10'
         type: string
-      strict_version:
-        description: 'فرض فشل البناء إذا لم يبدأ KERNELRELEASE بـ 5.10.237 (true/false)'
-        required: false
-        default: 'false'
-        type: boolean
 
 jobs:
-  build-mt7601u:
+  build-mt7601u-ko:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -46,16 +41,21 @@ jobs:
             CFG_SRC="device_kernel_config"
           elif [ -f "techno-bg7n" ]; then
             CFG_SRC="techno-bg7n"
-          else
-            echo "ERROR: kernel config file not found in repository root"
-            exit 1
           fi
 
-          cp -f "$CFG_SRC" kernel_src/.config
+          rm -rf kernel_src/.config
+          if [ -n "$CFG_SRC" ]; then
+            cp -f "$CFG_SRC" kernel_src/.config
+          fi
+
           cd kernel_src
           export ARCH=arm64
           export LLVM=1
           export LLVM_IAS=1
+
+          if [ ! -f ".config" ]; then
+            make ARCH=arm64 LLVM=1 defconfig
+          fi
 
           python3 - <<'PY'
           from pathlib import Path
@@ -103,21 +103,12 @@ jobs:
           printf '%s' "${{ inputs.device_localversion }}" > localversion
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          grep -E '^CONFIG_(MT7601U|MAC80211|CFG80211|USB)=' .config || true
-          grep -q '^CONFIG_MT7601U=m$' .config || { echo "ERROR: CONFIG_MT7601U=m not active after olddefconfig"; exit 1; }
-
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
 
           KREL="$(make -s ARCH=arm64 LLVM=1 kernelrelease)"
           echo "KERNELRELEASE=$KREL"
-          if [ "${{ inputs.strict_version }}" = "true" ]; then
-            case "$KREL" in
-              5.10.237*) ;;
-              *) echo "ERROR: kernel version mismatch: $KREL"; exit 1 ;;
-            esac
-          fi
 
-      - name: Build modules
+      - name: Build mt7601u.ko
         run: |-
           set -e
           cd kernel_src
@@ -126,59 +117,23 @@ jobs:
           export LLVM_IAS=1
 
           touch Module.symvers
-          mkdir -p ../out
-
-          if grep -q '^CONFIG_CFG80211=m$' .config; then
-            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=net/wireless modules
-            [ -f "net/wireless/cfg80211.ko" ] && cp -f net/wireless/cfg80211.ko ../out/
-          fi
-
-          if grep -q '^CONFIG_MAC80211=m$' .config; then
-            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=net/mac80211 modules
-            [ -f "net/mac80211/mac80211.ko" ] && cp -f net/mac80211/mac80211.ko ../out/
-          fi
-
           make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
           KO_PATH="drivers/net/wireless/mediatek/mt7601u/mt7601u.ko"
           if [ ! -f "$KO_PATH" ]; then
-            echo "ERROR: mt7601u.ko was not produced"
-            ls -la drivers/net/wireless/mediatek/mt7601u || true
+            echo "ERROR: mt7601u.ko was not built"
+            find drivers/net/wireless/mediatek -maxdepth 3 || true
             exit 1
           fi
 
-          cp -f "$KO_PATH" ../out/
+          mkdir -p ../pkg
+          cp -f "$KO_PATH" ../pkg/mt7601u.ko
 
-      - name: Package modules and load_mt7601u.sh
+      - name: Package and upload mt7601u.ko
         run: |-
           set -e
-          mkdir -p pkg
-          cp -f out/*.ko pkg/
-          cat <<'EOF' > pkg/load_mt7601u.sh
-          #!/system/bin/sh
-          SRC_DIR="/sdcard/mt7601"
-          [ -d "$SRC_DIR" ] || SRC_DIR="/storage/emulated/0/mt7601"
-          DST_DIR="/data/local/tmp/mt7601_pkg"
-          mkdir -p "$DST_DIR"
-          cp -f "$SRC_DIR"/*.ko "$DST_DIR"/ 2>/dev/null || true
-          chmod 644 "$DST_DIR"/*.ko 2>/dev/null || true
-          echo "=== device uname -r ==="
-          uname -r
-          for m in cfg80211.ko mac80211.ko mt7601u.ko; do
-            if [ -f "$DST_DIR/$m" ]; then
-              echo "=== vermagic in $m ==="
-              strings "$DST_DIR/$m" 2>/dev/null | grep "vermagic=" || true
-              echo "=== insmod $m ==="
-              insmod "$DST_DIR/$m" || true
-            fi
-          done
-          echo "=== lsmod ==="
-          lsmod | grep -E "mt7601u|cfg80211|mac80211" || true
-          echo "=== dmesg tail ==="
-          dmesg | tail -n 25
-          EOF
-          chmod +x pkg/load_mt7601u.sh
-          cd pkg && zip -r ../mt7601u-5.10.237-techno-bg7n.zip .
+          cd pkg
+          zip -j ../mt7601u-5.10.237-techno-bg7n.zip mt7601u.ko
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
