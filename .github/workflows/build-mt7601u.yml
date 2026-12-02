@@ -17,7 +17,7 @@ jobs:
           sudo apt-get install -y \
             git bc bison flex libssl-dev make libelf-dev \
             wget curl cpio kmod zstd unzip python3 tar xz-utils \
-            libncurses5 libncurses-dev file
+            libncurses5 libncurses-dev file binutils-aarch64-linux-gnu
 
       - name: Setup Android Clang toolchain
         run: |
@@ -65,6 +65,8 @@ jobs:
           set -e
           cd ~/kernel_src
           export PATH="$CLANG_BIN:$PATH"
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
 
           DEFCONFIG="arch/arm64/configs/gki_defconfig"
           test -f "$DEFCONFIG"
@@ -114,8 +116,8 @@ jobs:
               f.writelines(out)
           EOF
 
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 prepare modules_prepare
+          make ARCH=arm64 LLVM=1 olddefconfig
+          make ARCH=arm64 LLVM=1 prepare modules_prepare
 
           grep -E "^CONFIG_(MODULES|MODULE_UNLOAD|MODVERSIONS|CFG80211|MAC80211|WLAN_VENDOR_MEDIATEK|MT7601U)=" .config || true
 
@@ -124,10 +126,12 @@ jobs:
           set -e
           cd ~/kernel_src
           export PATH="$CLANG_BIN:$PATH"
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
 
-          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=net/wireless modules
-          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=net/mac80211 modules
-          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=drivers/net/wireless/mediatek/mt7601u modules
+          make -j$(nproc) ARCH=arm64 LLVM=1 M=net/wireless modules
+          make -j$(nproc) ARCH=arm64 LLVM=1 M=net/mac80211 modules
+          make -j$(nproc) ARCH=arm64 LLVM=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
       - name: Collect mt7601u.ko, dependencies, and mt7601u.bin
         run: |
@@ -135,19 +139,16 @@ jobs:
           rm -rf ~/out_pkg
           mkdir -p ~/out_pkg
 
-          # Fetch mt7601u.bin firmware and validate non-empty binary
           curl -fSL "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin" -o ~/out_pkg/mt7601u.bin || \
           curl -fSL "https://raw.githubusercontent.com/torvalds/linux/master/drivers/net/wireless/mediatek/mt7601u/mt7601u.bin" -o ~/out_pkg/mt7601u.bin
           test -s ~/out_pkg/mt7601u.bin
 
-          # Copy built kernel modules
           find ~/kernel_src/drivers/net/wireless/mediatek/mt7601u -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
           find ~/kernel_src/net/wireless -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
           find ~/kernel_src/net/mac80211 -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
 
           test -f ~/out_pkg/mt7601u.ko
 
-          # Write helper script for testing on device
           cat <<'EOF' > ~/out_pkg/load_mt7601u.sh
           #!/system/bin/sh
           set -e
