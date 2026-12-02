@@ -21,72 +21,73 @@ jobs:
 
       - name: Locate Device Kernel Config
         run: |
+          set -e
           if [ -f "${{ github.workspace }}/device_kernel_config" ]; then
             cp "${{ github.workspace }}/device_kernel_config" "${{ github.workspace }}/target.config"
           elif [ -f "${{ github.workspace }}/techno-bg7n" ]; then
             cp "${{ github.workspace }}/techno-bg7n" "${{ github.workspace }}/target.config"
           else
-            echo "ERROR: Config file (device_kernel_config or techno-bg7n) not found!"
+            echo "ERROR: Config file (device_kernel_config or techno-bg7n) not found in repo root!"
             exit 1
           fi
 
-      - name: Install Build Dependencies
+      - name: Install Build Dependencies & LLVM
         run: |
+          set -e
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python3 tar unzip wget xz-utils zstd
-
-      - name: Setup AOSP Clang Toolchain
-        run: |
-          mkdir -p "${{ github.workspace }}/clang"
-          wget -q https://googlesource.com -O clang.tar.gz || \
-          wget -q https://googlesource.com -O clang.tar.gz
-          tar -xzf clang.tar.gz -C "${{ github.workspace }}/clang"
-          rm -f clang.tar.gz
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git \
+            libelf-dev libssl-dev make python3 rsync tar unzip wget xz-utils zstd \
+            clang lld llvm linux-firmware ca-certificates
 
       - name: Clone Android Common Kernel
         run: |
-          git clone --depth=1 -b "${{ github.event.inputs.kernel_branch }}" https://googlesource.com "${{ github.workspace }}/kernel"
+          set -e
+          rm -rf "${{ github.workspace }}/kernel"
+          git clone --depth=1 -b "${{ github.event.inputs.kernel_branch }}" \
+            https://android.googlesource.com/kernel/common "${{ github.workspace }}/kernel"
 
       - name: Configure Kernel & Lock Dependencies
         working-directory: ${{ github.workspace }}/kernel
         run: |
+          set -e
           cp "${{ github.workspace }}/target.config" .config
 
           if [ -n "${{ github.event.inputs.localversion }}" ]; then
-            ./scripts/config --set-str LOCALVERSION "${{ github.event.inputs.localversion }}"
+            ./scripts/config --set-str CONFIG_LOCALVERSION "${{ github.event.inputs.localversion }}"
+            ./scripts/config --disable CONFIG_LOCALVERSION_AUTO
           fi
 
-          ./scripts/config --enable NET
-          ./scripts/config --enable WIRELESS
-          ./scripts/config --enable NETDEVICES
-          ./scripts/config --enable WLAN
-          ./scripts/config --enable WLAN_VENDOR_MEDIATEK
-          ./scripts/config --enable USB_SUPPORT
-          ./scripts/config --enable USB
-          ./scripts/config --enable CRYPTO
-          ./scripts/config --enable CRYPTO_ARC4
-          ./scripts/config --enable CRYPTO_AES
-          ./scripts/config --enable CRYPTO_CCM
-          ./scripts/config --enable CRYPTO_GCM
-          ./scripts/config --enable CRC32
+          ./scripts/config --enable CONFIG_NET
+          ./scripts/config --enable CONFIG_WIRELESS
+          ./scripts/config --enable CONFIG_NETDEVICES
+          ./scripts/config --enable CONFIG_WLAN
+          ./scripts/config --enable CONFIG_WLAN_VENDOR_MEDIATEK
+          ./scripts/config --enable CONFIG_USB_SUPPORT
+          ./scripts/config --enable CONFIG_USB
+          ./scripts/config --enable CONFIG_CRYPTO
+          ./scripts/config --enable CONFIG_CRYPTO_ARC4
+          ./scripts/config --enable CONFIG_CRYPTO_AES
+          ./scripts/config --enable CONFIG_CRYPTO_CCM
+          ./scripts/config --enable CONFIG_CRYPTO_GCM
+          ./scripts/config --enable CONFIG_CRC32
 
-          grep -q "^CONFIG_CFG80211=y" .config || ./scripts/config --module CFG80211
-          grep -q "^CONFIG_MAC80211=y" .config || ./scripts/config --module MAC80211
-          ./scripts/config --module MT7601U
+          grep -q "^CONFIG_CFG80211=y" .config || ./scripts/config --module CONFIG_CFG80211
+          grep -q "^CONFIG_MAC80211=y" .config || ./scripts/config --module CONFIG_MAC80211
+          ./scripts/config --module CONFIG_MT7601U
 
-          export PATH="${{ github.workspace }}/clang/bin:$PATH"
-          make ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
           if ! grep -q "^CONFIG_MT7601U=m" .config; then
-            echo "ERROR: CONFIG_MT7601U=m was dropped!"
+            echo "ERROR: CONFIG_MT7601U=m was dropped after olddefconfig!"
             exit 1
           fi
 
       - name: Build Modules
         working-directory: ${{ github.workspace }}/kernel
         run: |
-          export PATH="${{ github.workspace }}/clang/bin:$PATH"
-          export KBUILD_ARGS="ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
+          set -e
+          export KBUILD_ARGS="ARCH=arm64 LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
 
           echo "=========================================="
           echo "KERNELRELEASE: $(make $KBUILD_ARGS -s kernelrelease)"
@@ -104,19 +105,27 @@ jobs:
 
       - name: Collect Outputs & Print Vermagic
         run: |
+          set -e
           mkdir -p "${{ github.workspace }}/out"
           find "${{ github.workspace }}/kernel/net/wireless" \
                "${{ github.workspace }}/kernel/net/mac80211" \
                "${{ github.workspace }}/kernel/drivers/net/wireless/mediatek/mt7601u" \
                -name "*.ko" -exec cp {} "${{ github.workspace }}/out/" \; 2>/dev/null || true
 
-          wget -q https://kernel.org -O "${{ github.workspace }}/out/mt7601u.bin"
+          if [ -f /lib/firmware/mt7601u.bin ]; then
+            cp /lib/firmware/mt7601u.bin "${{ github.workspace }}/out/mt7601u.bin"
+          fi
+
+          if [ ! -f "${{ github.workspace }}/out/mt7601u.ko" ]; then
+            echo "ERROR: mt7601u.ko was not produced!"
+            exit 1
+          fi
 
           echo "=========================================="
           ls -lh "${{ github.workspace }}/out/"
           for ko in "${{ github.workspace }}/out/"*.ko; do
             echo "FILE: $(basename "$ko")"
-            strings "$ko" | grep -E "^vermagic=" || true
+            modinfo "$ko" | grep -E "vermagic|depends" || strings "$ko" | grep "vermagic=" || true
           done
           echo "=========================================="
 
