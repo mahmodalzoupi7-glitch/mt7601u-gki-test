@@ -1,180 +1,128 @@
-name: Build MT7601U for GKI 5.10 aarch64
+name: Build MT7601U for 5.10.237 (TECNO BG7n)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      kernel_repo:
+        description: "Kernel source git URL (compatible with 5.10.237-android12-9)"
+        required: true
+        default: "https://android.googlesource.com/kernel/common"
+      kernel_ref:
+        description: "Branch, tag, or commit matching 5.10.237-android12-9"
+        required: true
+        default: "android12-5.10.237"
+      mt7601_subdir:
+        description: "Driver path inside kernel source"
+        required: true
+        default: "drivers/net/wireless/mediatek/mt7601u"
 
 jobs:
-  build:
-    runs-on: ubuntu-22.04
+  build-mt7601u:
+    runs-on: ubuntu-latest
     steps:
-      - name: Install build dependencies
+      - name: Install required packages
         run: |
           set -e
-          sudo apt-get update
-          sudo apt-get install -y \
-            git bc bison flex libssl-dev make libelf-dev \
-            wget curl cpio kmod zstd unzip python3 tar xz-utils \
-            libncurses5 libncurses-dev file binutils-aarch64-linux-gnu
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            git bc bison flex libssl-dev libelf-dev make \
+            clang lld llvm python3 cpio zip ca-certificates
 
-      - name: Setup Android Clang toolchain
+      - name: Clone kernel source safely
         run: |
           set -e
-          rm -rf ~/toolchain
-          mkdir -p ~/toolchain
+          rm -rf kernel_src
+          if ! git clone --depth 1 --branch "${{ inputs.kernel_ref }}" "${{ inputs.kernel_repo }}" kernel_src; then
+            echo "Branch/tag direct clone fallback: cloning repo and checking out ref..."
+            git clone --depth 1 "${{ inputs.kernel_repo }}" kernel_src
+            cd kernel_src
+            git fetch --depth 1 origin "${{ inputs.kernel_ref }}" || true
+            git checkout FETCH_HEAD 2>/dev/null || git checkout "${{ inputs.kernel_ref }}" 2>/dev/null || true
+          fi
 
-          ARCHIVE_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r416183b.tar.gz"
-          if curl -fsSLI "$ARCHIVE_URL" >/dev/null 2>&1; then
-            curl -fSL "$ARCHIVE_URL" -o ~/toolchain/clang.tar.gz
-            tar -xzf ~/toolchain/clang.tar.gz -C ~/toolchain
+      - name: Configure kernel (.config) and prepare headers
+        run: |
+          set -e
+          cd kernel_src
+          export ARCH=arm64
+          export LLVM=1
+          export LLVM_IAS=1
+
+          if [ -f arch/arm64/configs/gki_defconfig ]; then
+            make ARCH=arm64 LLVM=1 gki_defconfig
+          elif [ -f arch/arm64/configs/defconfig ]; then
+            make ARCH=arm64 LLVM=1 defconfig
           else
-            git clone --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
+            make ARCH=arm64 LLVM=1 tinyconfig
           fi
 
-          CLANG_BIN=""
-          for candidate in $(find ~/toolchain -maxdepth 5 -name "clang" -type f 2>/dev/null); do
-            dir=$(dirname "$candidate")
-            if [ -x "$dir/ld.lld" ] || [ -x "$dir/llvm-ar" ]; then
-              CLANG_BIN="$dir"
-              break
-            fi
-          done
-
-          if [ -z "$CLANG_BIN" ]; then
-            CLANG_BIN=$(find ~/toolchain -maxdepth 5 -name "clang" -type f 2>/dev/null | head -n 1 | xargs -r dirname)
+          # Enable required options safely if scripts/config exists
+          if [ -x scripts/config ]; then
+            scripts/config --enable MODVERSIONS || true
+            scripts/config --enable FW_LOADER || true
+            scripts/config --enable CFG80211 || true
+            scripts/config --enable MAC80211 || true
+            scripts/config --module MT7601U || true
           fi
-
-          test -n "$CLANG_BIN"
-          "$CLANG_BIN/clang" --version
-          echo "CLANG_BIN=$CLANG_BIN" >> $GITHUB_ENV
-
-      - name: Clone android12-5.10 kernel source
-        run: |
-          set -e
-          rm -rf ~/kernel_src
-          if ! git clone --depth=1 -b android12-5.10-lts https://android.googlesource.com/kernel/common.git ~/kernel_src; then
-            git clone --depth=1 -b android12-5.10 https://android.googlesource.com/kernel/common.git ~/kernel_src
-          fi
-          cd ~/kernel_src
-          git log -1 --oneline
-
-      - name: Configure kernel for MT7601U
-        run: |
-          set -e
-          cd ~/kernel_src
-          export PATH="$CLANG_BIN:$PATH"
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          export CLANG_TRIPLE=aarch64-linux-gnu-
-
-          DEFCONFIG="arch/arm64/configs/gki_defconfig"
-          test -f "$DEFCONFIG"
-          cp "$DEFCONFIG" .config
-
-          python3 - <<'EOF'
-          with open(".config", "r", encoding="utf-8", errors="ignore") as f:
-              lines = f.readlines()
-
-          desired = {
-              "CONFIG_MODULES": "CONFIG_MODULES=y\n",
-              "CONFIG_MODULE_UNLOAD": "CONFIG_MODULE_UNLOAD=y\n",
-              "CONFIG_MODVERSIONS": "CONFIG_MODVERSIONS=y\n",
-              "CONFIG_LOCALVERSION_AUTO": "# CONFIG_LOCALVERSION_AUTO is not set\n",
-              "CONFIG_LOCALVERSION": 'CONFIG_LOCALVERSION="-android12-9-00013-gd09ef2e980e0-ab13968955"\n',
-              "CONFIG_USB": "CONFIG_USB=y\n",
-              "CONFIG_USB_SUPPORT": "CONFIG_USB_SUPPORT=y\n",
-              "CONFIG_NETDEVICES": "CONFIG_NETDEVICES=y\n",
-              "CONFIG_WLAN": "CONFIG_WLAN=y\n",
-              "CONFIG_WIRELESS": "CONFIG_WIRELESS=y\n",
-              "CONFIG_CFG80211": "CONFIG_CFG80211=m\n",
-              "CONFIG_MAC80211": "CONFIG_MAC80211=m\n",
-              "CONFIG_WLAN_VENDOR_MEDIATEK": "CONFIG_WLAN_VENDOR_MEDIATEK=y\n",
-              "CONFIG_MT7601U": "CONFIG_MT7601U=m\n",
-          }
-
-          keys = set(desired.keys())
-          out = []
-          seen = set()
-
-          for line in lines:
-              stripped = line.strip()
-              matched_key = None
-              for k in keys:
-                  if stripped.startswith(f"{k}=") or stripped == f"# {k} is not set":
-                      matched_key = k
-                      break
-              if matched_key:
-                  out.append(desired[matched_key])
-                  seen.add(matched_key)
-              else:
-                  out.append(line)
-
-          for k, v in desired.items():
-              if k not in seen:
-                  out.append(v)
-
-          with open(".config", "w", encoding="utf-8") as f:
-              f.writelines(out)
-          EOF
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 prepare modules_prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" prepare modules_prepare
 
-          grep -E "^CONFIG_(MODULES|MODULE_UNLOAD|MODVERSIONS|LOCALVERSION|CFG80211|MAC80211|WLAN_VENDOR_MEDIATEK|MT7601U)=" .config || true
-
-      - name: Build wireless and MT7601U modules
+      - name: Build mt7601u.ko and verify vermagic (5.10.237)
         run: |
           set -e
-          cd ~/kernel_src
-          export PATH="$CLANG_BIN:$PATH"
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          export CLANG_TRIPLE=aarch64-linux-gnu-
+          cd kernel_src
+          export ARCH=arm64
+          export LLVM=1
+          export LLVM_IAS=1
 
-          make -j$(nproc) ARCH=arm64 LLVM=1 M=net/wireless modules
-          make -j$(nproc) ARCH=arm64 LLVM=1 M=net/mac80211 modules
-          make -j$(nproc) ARCH=arm64 LLVM=1 M=drivers/net/wireless/mediatek/mt7601u modules
-
-      - name: Collect mt7601u.ko, dependencies, and mt7601u.bin
-        run: |
-          set -e
-          rm -rf ~/out_pkg
-          mkdir -p ~/out_pkg
-
-          curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mediatek/mt7601u.bin" -o ~/out_pkg/mt7601u.bin 2>/dev/null || true
-          test -s ~/out_pkg/mt7601u.bin || rm -f ~/out_pkg/mt7601u.bin
-
-          find ~/kernel_src/drivers/net/wireless/mediatek/mt7601u -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
-          find ~/kernel_src/net/wireless -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
-          find ~/kernel_src/net/mac80211 -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
-
-          test -f ~/out_pkg/mt7601u.ko
-
-          cat <<'EOF' > ~/out_pkg/load_mt7601u.sh
-          #!/system/bin/sh
-          MOD_DIR="/data/local/tmp/mt7601u"
-          mkdir -p "$MOD_DIR" /vendor/firmware /system/lib/firmware
-          if [ -f "$MOD_DIR/mt7601u.bin" ]; then
-            cp -f "$MOD_DIR/mt7601u.bin" /vendor/firmware/mt7601u.bin 2>/dev/null || true
-            cp -f "$MOD_DIR/mt7601u.bin" /system/lib/firmware/mt7601u.bin 2>/dev/null || true
+          DRIVER_DIR="${{ inputs.mt7601_subdir }}"
+          if [ ! -d "$DRIVER_DIR" ]; then
+            echo "ERROR: Driver directory not found: $DRIVER_DIR"
+            exit 1
           fi
 
-          for m in cfg80211.ko mac80211.ko mt7601u.ko; do
-            if [ -f "$MOD_DIR/$m" ]; then
-              echo "Loading $m..."
-              insmod "$MOD_DIR/$m" || echo "Failed loading $m (check dmesg)"
-            fi
-          done
-          dmesg | tail -n 30
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" M="$DRIVER_DIR" modules
+
+          KO_PATH=$(find "$DRIVER_DIR" -maxdepth 2 -name "mt7601u.ko" | head -n 1)
+          if [ -z "$KO_PATH" ] || [ ! -f "$KO_PATH" ]; then
+            echo "ERROR: mt7601u.ko was not produced"
+            exit 1
+          fi
+
+          mkdir -p ../out_pkg
+          cp -f "$KO_PATH" ../out_pkg/mt7601u.ko
+
+          echo "=== MODINFO ==="
+          modinfo ../out_pkg/mt7601u.ko || true
+
+          if ! modinfo ../out_pkg/mt7601u.ko | grep -q "5\.10\.237"; then
+            echo "ERROR: vermagic does not contain 5.10.237"
+            exit 1
+          fi
+
+      - name: Package artifacts and helper script
+        run: |
+          set -e
+          cat << 'EOF' > out_pkg/load_mt7601u.sh
+          #!/system/bin/sh
+          MOD_DIR="/data/local/tmp/mt7601u"
+          mkdir -p /vendor/firmware 2>/dev/null || true
+          if [ -f "$MOD_DIR/mt7601u.bin" ]; then
+            cp -f "$MOD_DIR/mt7601u.bin" /vendor/firmware/mt7601u.bin 2>/dev/null || true
+          fi
+          if [ -f "$MOD_DIR/mt7601u.ko" ]; then
+            insmod "$MOD_DIR/mt7601u.ko" 2>&1 || true
+          fi
+          lsmod | grep -E "mt7601u|cfg80211|mac80211" || true
+          dmesg | tail -n 20
           EOF
-          chmod +x ~/out_pkg/load_mt7601u.sh
+          chmod +x out_pkg/load_mt7601u.sh
+          rm -f mt7601u-5.10.237-artifacts.zip
+          zip -j mt7601u-5.10.237-artifacts.zip out_pkg/*
 
-          echo "=== Artifacts Summary ==="
-          ls -lh ~/out_pkg/
-          modinfo ~/out_pkg/mt7601u.ko | head -n 20 || true
-
-      - name: Upload artifacts
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mt7601u-gki-artifacts
-          path: ~/out_pkg/*
+          name: mt7601u-5.10.237-artifacts
+          path: mt7601u-5.10.237-artifacts.zip
