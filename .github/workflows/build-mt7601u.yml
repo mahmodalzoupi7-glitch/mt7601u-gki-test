@@ -73,6 +73,7 @@ jobs:
 
           make ARCH=arm64 LLVM=1 olddefconfig
           make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/ || true
 
       - name: Build mt7601u.ko
         run: |-
@@ -83,7 +84,17 @@ jobs:
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
 
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare || true
+          if [ ! -d "drivers/net/wireless/mediatek/mt7601u" ]; then
+            echo "ERROR: mt7601u driver source directory not found"
+            ls -la drivers/net/wireless/mediatek || true
+            exit 1
+          fi
+
+          if [ ! -f "scripts/mod/modpost" ]; then
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules || true
+            ls -la scripts/mod || true
+          fi
+
           touch Module.symvers
           make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
