@@ -38,7 +38,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache clang curl flex git \
             libelf-dev libssl-dev lld llvm make python3 tar unzip wget xz-utils zstd \
-            linux-firmware ca-certificates
+            binutils-aarch64-linux-gnu linux-firmware ca-certificates
 
       - name: Clone Android Common Kernel
         run: |
@@ -58,11 +58,9 @@ jobs:
             ./scripts/config --disable CONFIG_LOCALVERSION_AUTO
           fi
 
-          # إزالة قيود قائمة رموز الشركة المصنعة
           sed -i '/CONFIG_UNUSED_KSYMS_WHITELIST/d' .config
           ./scripts/config --disable CONFIG_TRIM_UNUSED_KSYMS
 
-          # تفعيل كافة الاعتمادات الأساسية والخفية للشبكة اللاسلكية و USB
           sed -i '/CONFIG_MT7601U/d' .config
           ./scripts/config --enable CONFIG_NET
           ./scripts/config --enable CONFIG_WIRELESS
@@ -88,13 +86,11 @@ jobs:
             ./scripts/config --module CONFIG_MAC80211
           fi
 
-          # التحقق من وجود الكود المصدري لدرايفر MT7601U في الشجرة
           if [ ! -f drivers/net/wireless/mediatek/mt7601u/Makefile ]; then
             echo "ERROR: mt7601u driver source directory is missing in this kernel branch!"
             exit 1
           fi
 
-          # حقن تعريف Kconfig إذا كان محذوفاً مع ضبط المسافات البادئة بدقة
           if ! grep -q "config MT7601U" drivers/net/wireless/mediatek/mt7601u/Kconfig 2>/dev/null; then
             printf 'config MT7601U\n\ttristate "MediaTek MT7601U (USB) support"\n\tdepends on MAC80211 && USB\n' > drivers/net/wireless/mediatek/mt7601u/Kconfig
             grep -q "mt7601u/Kconfig" drivers/net/wireless/mediatek/Kconfig || \
@@ -103,7 +99,7 @@ jobs:
 
           ./scripts/config --module CONFIG_MT7601U
 
-          make ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
 
           if ! grep -q "^CONFIG_MT7601U=m" .config; then
             echo "ERROR: CONFIG_MT7601U=m was dropped!"
@@ -115,7 +111,7 @@ jobs:
         working-directory: ${{ github.workspace }}/kernel
         run: |
           set -e
-          export KBUILD_ARGS="ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
+          export KBUILD_ARGS="ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
 
           echo "=========================================="
           echo "KERNELRELEASE: $(make $KBUILD_ARGS -s kernelrelease)"
