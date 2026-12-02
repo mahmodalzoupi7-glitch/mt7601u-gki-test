@@ -2,6 +2,12 @@ name: Build MT7601U for 5.10.237 (TECNO BG7n)
 
 on:
   workflow_dispatch:
+    inputs:
+      device_localversion:
+        description: 'الجزء بعد 5.10.237 من uname -r بالجهاز بالضبط (مثال: -perf+ أو اتركه فارغاً)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   build-mt7601u:
@@ -22,7 +28,7 @@ jobs:
           rm -rf kernel_src
           git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src
 
-      - name: Configure kernel
+      - name: Configure and prepare kernel
         run: |-
           set -e
           CFG_SRC=""
@@ -46,8 +52,6 @@ jobs:
           p = Path(".config")
           drop_keys = [
               "CONFIG_MT7601U",
-              "CONFIG_MAC80211",
-              "CONFIG_CFG80211",
               "CONFIG_MODVERSIONS",
               "CONFIG_FW_LOADER",
               "CONFIG_UNUSED_KSYMS_WHITELIST",
@@ -56,24 +60,29 @@ jobs:
               "CONFIG_MODULE_SIG",
               "CONFIG_MODULE_SIG_ALL",
               "CONFIG_MODULE_SIG_FORCE",
+              "CONFIG_LOCALVERSION_AUTO",
           ]
           lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
           lines += [
               "# CONFIG_MODVERSIONS is not set",
               "CONFIG_FW_LOADER=y",
-              "CONFIG_CFG80211=m",
-              "CONFIG_MAC80211=m",
               "CONFIG_MT7601U=m",
               "# CONFIG_TRIM_UNUSED_KSYMS is not set",
               "# CONFIG_WERROR is not set",
               "# CONFIG_MODULE_SIG is not set",
+              "# CONFIG_LOCALVERSION_AUTO is not set",
           ]
           p.write_text("\n".join(lines) + "\n")
           PY
 
+          printf '%s' "${{ inputs.device_localversion }}" > localversion
+
           make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
-          make ARCH=arm64 -j"$(nproc)" -C scripts/mod HOSTCC=gcc modpost || true
+          if ! make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare; then
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts || true
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/elfconfig.h || true
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/modpost || true
+          fi
 
       - name: Build mt7601u.ko
         run: |-
@@ -84,8 +93,11 @@ jobs:
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
 
+          if [ ! -f "scripts/mod/elfconfig.h" ]; then
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/elfconfig.h || true
+          fi
           if [ ! -x "scripts/mod/modpost" ]; then
-            make ARCH=arm64 -j"$(nproc)" -C scripts/mod HOSTCC=gcc modpost
+            make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/modpost || true
           fi
 
           touch Module.symvers
