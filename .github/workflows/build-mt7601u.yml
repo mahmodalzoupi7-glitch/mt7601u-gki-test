@@ -14,7 +14,7 @@ jobs:
         run: |-
           set -e
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm python3 cpio zip ca-certificates
+          sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm gcc python3 cpio zip ca-certificates
 
       - name: Clone kernel 5.10 source
         run: |-
@@ -73,7 +73,7 @@ jobs:
 
           make ARCH=arm64 LLVM=1 olddefconfig
           make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/ || true
+          make ARCH=arm64 -j"$(nproc)" -C scripts/mod HOSTCC=gcc modpost || true
 
       - name: Build mt7601u.ko
         run: |-
@@ -84,15 +84,8 @@ jobs:
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
 
-          if [ ! -d "drivers/net/wireless/mediatek/mt7601u" ]; then
-            echo "ERROR: mt7601u driver source directory not found"
-            ls -la drivers/net/wireless/mediatek || true
-            exit 1
-          fi
-
-          if [ ! -f "scripts/mod/modpost" ]; then
-            make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules || true
-            ls -la scripts/mod || true
+          if [ ! -x "scripts/mod/modpost" ]; then
+            make ARCH=arm64 -j"$(nproc)" -C scripts/mod HOSTCC=gcc modpost
           fi
 
           touch Module.symvers
