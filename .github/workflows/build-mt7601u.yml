@@ -20,12 +20,9 @@ jobs:
         run: |-
           set -e
           rm -rf kernel_src
-          git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src || git clone --depth 1 https://android.googlesource.com/kernel/common kernel_src
-          cd kernel_src
-          git fetch --depth 1 origin 'refs/tags/*5.10.237*:refs/tags/target-5.10.237' || true
-          git checkout target-5.10.237 2>/dev/null || true
+          git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src
 
-      - name: Configure kernel for modules
+      - name: Configure kernel
         run: |-
           set -e
           CFG_SRC=""
@@ -76,7 +73,6 @@ jobs:
 
           make ARCH=arm64 LLVM=1 olddefconfig
           make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/
 
       - name: Build mt7601u.ko
         run: |-
@@ -87,6 +83,7 @@ jobs:
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
 
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare || true
           touch Module.symvers
           make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
