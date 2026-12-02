@@ -11,13 +11,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install build tools
-        run: |
+        run: |-
           set -e
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm python3 cpio zip ca-certificates
 
       - name: Clone kernel 5.10 source
-        run: |
+        run: |-
           set -e
           rm -rf kernel_src
           git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src || git clone --depth 1 https://android.googlesource.com/kernel/common kernel_src
@@ -26,7 +26,7 @@ jobs:
           git checkout target-5.10.237 2>/dev/null || true
 
       - name: Configure kernel and prepare modules
-        run: |
+        run: |-
           set -e
           if [ ! -f device_kernel_config ]; then
             echo "ERROR: device_kernel_config not found in repository root"
@@ -41,8 +41,24 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           p = Path(".config")
-          lines = [l for l in p.read_text().splitlines() if not any(k in l for k in ["CONFIG_MT7601U", "CONFIG_MAC80211", "CONFIG_CFG80211", "CONFIG_MODVERSIONS", "CONFIG_FW_LOADER"])]
-          lines += ["CONFIG_MODVERSIONS=y", "CONFIG_FW_LOADER=y", "CONFIG_CFG80211=m", "CONFIG_MAC80211=m", "CONFIG_MT7601U=m"]
+          drop_keys = [
+              "CONFIG_MT7601U",
+              "CONFIG_MAC80211",
+              "CONFIG_CFG80211",
+              "CONFIG_MODVERSIONS",
+              "CONFIG_FW_LOADER",
+              "CONFIG_UNUSED_KSYMS_WHITELIST",
+              "CONFIG_TRIM_UNUSED_KSYMS",
+          ]
+          lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
+          lines += [
+              "CONFIG_MODVERSIONS=y",
+              "CONFIG_FW_LOADER=y",
+              "CONFIG_CFG80211=m",
+              "CONFIG_MAC80211=m",
+              "CONFIG_MT7601U=m",
+              "# CONFIG_TRIM_UNUSED_KSYMS is not set",
+          ]
           p.write_text("\n".join(lines) + "\n")
           PY
 
@@ -50,7 +66,7 @@ jobs:
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
       - name: Build mt7601u.ko
-        run: |
+        run: |-
           set -e
           cd kernel_src
           export ARCH=arm64
@@ -73,7 +89,7 @@ jobs:
           cp -f "$KO_PATH" ../out/
 
       - name: Package mt7601u.ko and load_mt7601u.sh
-        run: |
+        run: |-
           set -e
           mkdir -p pkg
           cp -f out/mt7601u.ko pkg/
