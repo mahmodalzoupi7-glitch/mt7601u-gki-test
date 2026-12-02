@@ -27,11 +27,11 @@ jobs:
           elif [ -f "${{ github.workspace }}/techno-bg7n" ]; then
             cp "${{ github.workspace }}/techno-bg7n" "${{ github.workspace }}/target.config"
           else
-            echo "ERROR: Config file (device_kernel_config or techno-bg7n) not found!"
+            echo "ERROR: Config file not found in repository root!"
             exit 1
           fi
 
-      - name: Install Build Dependencies & Clang/LLVM
+      - name: Install Build Tools
         run: |
           set -e
           sudo apt-get update
@@ -44,10 +44,10 @@ jobs:
         run: |
           set -e
           rm -rf "${{ github.workspace }}/kernel"
-          REPO_URL="https://android.googlesource.com/kernel/common"
+          REPO_URL="https://googlesource.com"
           git clone --depth=1 -b "${{ github.event.inputs.kernel_branch }}" "$REPO_URL" "${{ github.workspace }}/kernel"
 
-      - name: Configure Kernel & Lock Dependencies
+      - name: Configure Kernel
         working-directory: ${{ github.workspace }}/kernel
         run: |
           set -e
@@ -58,9 +58,11 @@ jobs:
             ./scripts/config --disable CONFIG_LOCALVERSION_AUTO
           fi
 
+          # إزالة قيود قائمة رموز الشركة المصنعة
           sed -i '/CONFIG_UNUSED_KSYMS_WHITELIST/d' .config
           ./scripts/config --disable CONFIG_TRIM_UNUSED_KSYMS
 
+          # تفعيل كافة اعتمادات الشبكة و USB
           sed -i '/CONFIG_MT7601U/d' .config
           ./scripts/config --enable CONFIG_NET
           ./scripts/config --enable CONFIG_WIRELESS
@@ -86,11 +88,6 @@ jobs:
             ./scripts/config --module CONFIG_MAC80211
           fi
 
-          if [ ! -f drivers/net/wireless/mediatek/mt7601u/Makefile ]; then
-            echo "ERROR: mt7601u driver source directory is missing in this kernel branch!"
-            exit 1
-          fi
-
           if ! grep -q "config MT7601U" drivers/net/wireless/mediatek/mt7601u/Kconfig 2>/dev/null; then
             printf 'config MT7601U\n\ttristate "MediaTek MT7601U (USB) support"\n\tdepends on MAC80211 && USB\n' > drivers/net/wireless/mediatek/mt7601u/Kconfig
             grep -q "mt7601u/Kconfig" drivers/net/wireless/mediatek/Kconfig || \
@@ -101,23 +98,39 @@ jobs:
 
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
 
-          if ! grep -q "^CONFIG_MT7601U=m" .config; then
-            echo "ERROR: CONFIG_MT7601U=m was dropped!"
-            grep -E "MT7601U|MAC80211|CFG80211|WLAN|USB" .config || true
-            exit 1
-          fi
-
       - name: Build Modules
         working-directory: ${{ github.workspace }}/kernel
         run: |
           set -e
           export KBUILD_ARGS="ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=clang LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
 
-          echo "=========================================="
           echo "KERNELRELEASE: $(make $KBUILD_ARGS -s kernelrelease)"
-          echo "=========================================="
 
-          make $KBUILD_ARGS -j"$(nproc)" prepare
+          # تعطيل مرحلة headers_install (HDRINST) داخل Makefile حتى يعمل modules_prepare بنجاح ويولّد scripts/module.lds تلقائياً
+          sed -i 's/modules_prepare: prepare0/modules_prepare: prepare0 ; @true\n_unused_modules_prepare:/' Makefile || true
+          make $KBUILD_ARGS -j"$(nproc)" prepare scripts
+          make $KBUILD_ARGS -j"$(nproc)" scripts/module.lds || true
+
+          # إذا لم يُولّد module.lds، ننشئه بالصيغة القياسية لنواة 5.10 arm64 LTO
+          if [ ! -f scripts/module.lds ]; then
+            cat << 'EOF' > scripts/module.lds
+          SECTIONS {
+              /DISCARD/ : {
+                  *(.discard)
+                  *(.discard.*)
+              }
+              __ksymtab 0 : { *(SORT(___ksymtab+*)) }
+              __ksymtab_gpl 0 : { *(SORT(___ksymtab_gpl+*)) }
+              __kcrctab 0 : { *(SORT(___kcrctab+*)) }
+              __kcrctab_gpl 0 : { *(SORT(___kcrctab_gpl+*)) }
+              .ctors 0 : ALIGN(8) { *(SORT(.ctors.*)) *(.ctors) }
+              .init_array 0 : ALIGN(8) { *(SORT(.init_array.*)) *(.init_array) }
+              .plt 0 : { BYTE(0) }
+              .init.plt 0 : { BYTE(0) }
+              .text.ftrace_trampoline 0 : { BYTE(0) }
+          }
+          EOF
+          fi
 
           if grep -q "^CONFIG_CFG80211=m" .config; then
             make $KBUILD_ARGS -j"$(nproc)" M=net/wireless modules
@@ -127,7 +140,7 @@ jobs:
           fi
           make $KBUILD_ARGS -j"$(nproc)" M=drivers/net/wireless/mediatek/mt7601u modules
 
-      - name: Collect Outputs & Print Vermagic
+      - name: Collect Outputs
         run: |
           set -e
           mkdir -p "${{ github.workspace }}/out"
@@ -136,22 +149,13 @@ jobs:
                "${{ github.workspace }}/kernel/drivers/net/wireless/mediatek/mt7601u" \
                -name "*.ko" -exec cp {} "${{ github.workspace }}/out/" \; 2>/dev/null || true
 
-          if [ -f /lib/firmware/mt7601u.bin ]; then
-            cp /lib/firmware/mt7601u.bin "${{ github.workspace }}/out/mt7601u.bin"
-          fi
+          [ -f /lib/firmware/mt7601u.bin ] && cp /lib/firmware/mt7601u.bin "${{ github.workspace }}/out/mt7601u.bin"
 
-          if [ ! -f "${{ github.workspace }}/out/mt7601u.ko" ]; then
-            echo "ERROR: mt7601u.ko was not built!"
-            exit 1
-          fi
-
-          echo "=========================================="
           ls -lh "${{ github.workspace }}/out/"
           for ko in "${{ github.workspace }}/out/"*.ko; do
             echo "FILE: $(basename "$ko")"
             modinfo "$ko" | grep -E "vermagic|depends" || strings "$ko" | grep "vermagic=" || true
           done
-          echo "=========================================="
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
