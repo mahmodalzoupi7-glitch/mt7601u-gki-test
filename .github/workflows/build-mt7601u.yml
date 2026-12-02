@@ -62,7 +62,7 @@ jobs:
           ]
           lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
           lines += [
-              "CONFIG_MODVERSIONS=y",
+              "# CONFIG_MODVERSIONS is not set",
               "CONFIG_FW_LOADER=y",
               "CONFIG_CFG80211=m",
               "CONFIG_MAC80211=m",
@@ -76,6 +76,7 @@ jobs:
 
           make ARCH=arm64 LLVM=1 olddefconfig
           make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts/mod/
 
       - name: Build mt7601u.ko
         run: |-
