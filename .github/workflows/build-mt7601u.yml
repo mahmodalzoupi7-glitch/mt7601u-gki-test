@@ -60,15 +60,24 @@ jobs:
           export LLVM=1
           export LLVM_IAS=1
 
-          if [ -x scripts/config ]; then
-            scripts/config --enable MODVERSIONS || true
-            scripts/config --enable FW_LOADER || true
-            scripts/config --module CFG80211 || true
-            scripts/config --module MAC80211 || true
-            scripts/config --module MT7601U || true
-          fi
+          python3 - <<'PY'
+from pathlib import Path
+p = Path(".config")
+lines = [l for l in p.read_text().splitlines() if not any(k in l for k in [
+    "CONFIG_MT7601U", "CONFIG_MAC80211", "CONFIG_CFG80211", "CONFIG_MODVERSIONS", "CONFIG_FW_LOADER"
+])]
+lines += [
+    "CONFIG_MODVERSIONS=y",
+    "CONFIG_FW_LOADER=y",
+    "CONFIG_CFG80211=m",
+    "CONFIG_MAC80211=m",
+    "CONFIG_MT7601U=m",
+]
+p.write_text("\n".join(lines) + "\n")
+PY
 
           make ARCH=arm64 LLVM=1 olddefconfig
+          grep -E "CONFIG_(MT7601U|MAC80211|CFG80211|MODVERSIONS)=" .config || true
           make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 
       - name: Build mt7601u.ko and verify vermagic (5.10.237)
@@ -81,10 +90,12 @@ jobs:
           export KBUILD_MODPOST_WARN=1
 
           touch Module.symvers
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M="${{ inputs.mt7601_subdir }}" modules
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M="${{ inputs.mt7601_subdir }}" modules || true
 
           KO_PATH="${{ inputs.mt7601_subdir }}/mt7601u.ko"
           if [ ! -f "$KO_PATH" ]; then
+            echo "=== Files inside ${{ inputs.mt7601_subdir }} ==="
+            ls -la "${{ inputs.mt7601_subdir }}" || true
             echo "ERROR: mt7601u.ko was not produced"
             exit 1
           fi
