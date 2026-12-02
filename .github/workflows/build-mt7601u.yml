@@ -28,7 +28,7 @@ jobs:
         run: |
           set -e
           if [ ! -f device_kernel_config ]; then
-            echo "ERROR: device_kernel_config not found"
+            echo "ERROR: device_kernel_config not found in repository root"
             exit 1
           fi
           cp -f device_kernel_config kernel_src/.config
