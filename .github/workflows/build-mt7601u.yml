@@ -31,6 +31,7 @@ jobs:
           export LD=ld.lld
 
           make gki_defconfig
+          ./scripts/config --disable CONFIG_LOCALVERSION_AUTO || true
           ./scripts/config --enable CONFIG_CFG80211 || true
           ./scripts/config --enable CONFIG_MAC80211 || true
           ./scripts/config --module CONFIG_MT7601U || true
