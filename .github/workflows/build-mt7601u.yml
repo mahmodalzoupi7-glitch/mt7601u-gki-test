@@ -1,0 +1,102 @@
+name: Build MT7601U for GKI 5.10 aarch64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git bc bison flex libssl-dev make libelf-dev wget curl cpio kmod zstd unzip python3
+
+      - name: Verify kernel_config.txt exists
+        run: |
+          if [ ! -f kernel_config.txt ]; then
+            echo "ERROR: Upload kernel_config.txt to the repository root first!"
+            exit 1
+          fi
+
+      - name: Setup Android Clang r416183b toolchain
+        run: |
+          mkdir -p ~/toolchain
+          if ! wget -q --show-progress https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r416183b.tar.gz -O ~/toolchain/clang.tar.gz; then
+            echo "Fallback to git clone for clang-r416183b..."
+            git clone --depth=1 -b clang-r416183b https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
+            find ~/toolchain/clang-repo -maxdepth 3 -name "clang" -type f | head -n 1 | xargs dirname > ~/toolchain/clang_bin_path.txt
+            echo "CLANG_BIN=$(cat ~/toolchain/clang_bin_path.txt)" >> $GITHUB_ENV
+          else
+            mkdir -p ~/toolchain/clang-r416183b
+            tar -xf ~/toolchain/clang.tar.gz -C ~/toolchain/clang-r416183b
+            echo "CLANG_BIN=$HOME/toolchain/clang-r416183b/bin" >> $GITHUB_ENV
+          fi
+
+      - name: Clone android12-5.10 kernel source
+        run: |
+          git clone --depth=1 -b android12-5.10-lts https://android.googlesource.com/kernel/common.git ~/kernel_src || \
+          git clone --depth=1 -b android12-5.10 https://android.googlesource.com/kernel/common.git ~/kernel_src
+
+      - name: Configure kernel for MT7601U
+        run: |
+          cd ~/kernel_src
+          cp "$GITHUB_WORKSPACE/kernel_config.txt" .config
+
+          python3 - <<'EOF'
+          with open(".config", "r", encoding="utf-8", errors="ignore") as f:
+              lines = f.readlines()
+
+          targets = {
+              "CONFIG_MODULES": "CONFIG_MODULES=y\n",
+              "CONFIG_MODULE_UNLOAD": "CONFIG_MODULE_UNLOAD=y\n",
+              "CONFIG_MODVERSIONS": "CONFIG_MODVERSIONS=y\n",
+              "CONFIG_CFG80211": "CONFIG_CFG80211=m\n",
+              "CONFIG_MAC80211": "CONFIG_MAC80211=m\n",
+              "CONFIG_WLAN_VENDOR_MEDIATEK": "CONFIG_WLAN_VENDOR_MEDIATEK=y\n",
+              "CONFIG_MT7601U": "CONFIG_MT7601U=m\n",
+          }
+
+          seen = set()
+          out = []
+          for line in lines:
+              matched = False
+              for key, val in targets.items():
+                  if line.startswith(f"{key}=") or line.startswith(f"# {key} is not set"):
+                      out.append(val)
+                      seen.add(key)
+                      matched = True
+                      break
+              if not matched:
+                  out.append(line)
+
+          for key, val in targets.items():
+              if key not in seen:
+                  out.append(val)
+
+          with open(".config", "w", encoding="utf-8") as f:
+              f.writelines(out)
+          EOF
+
+          export PATH="$CLANG_BIN:$PATH"
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 prepare modules_prepare
+
+      - name: Build mt7601u.ko
+        run: |
+          cd ~/kernel_src
+          export PATH="$CLANG_BIN:$PATH"
+          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=drivers/net/wireless/mediatek/mt7601u modules
+
+      - name: Collect mt7601u.ko and mt7601u.bin
+        run: |
+          mkdir -p ~/out_pkg
+          wget -q https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin -O ~/out_pkg/mt7601u.bin || true
+          find ~/kernel_src/drivers/net/wireless -name "*.ko" -exec cp {} ~/out_pkg/ \;
+          ls -lh ~/out_pkg/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt7601u-gki-artifacts
+          path: ~/out_pkg/*
