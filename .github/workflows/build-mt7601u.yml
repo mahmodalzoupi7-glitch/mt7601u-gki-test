@@ -1,142 +1,128 @@
-name: Build mt7601u.ko (TECNO BG7n)
+name: Build MT7601U Module (TECNO BG7n)
 
 on:
   workflow_dispatch:
     inputs:
-      device_localversion:
-        description: 'الجزء بعد 5.10.237 من uname -r بالجهاز (أو اتركه فارغاً)'
+      kernel_branch:
+        description: 'Branch or Tag in kernel/common (e.g., android12-5.10)'
+        required: true
+        default: 'android12-5.10'
+      localversion:
+        description: 'Exact LOCALVERSION after 5.10.x (leave empty if already inside config)'
         required: false
         default: ''
-        type: string
-      kernel_ref:
-        description: 'فرع أو tag في مستودع kernel/common (الافتراضي: android12-5.10)'
-        required: false
-        default: 'android12-5.10'
-        type: string
 
 jobs:
-  build-mt7601u-ko:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install build tools
-        run: |-
-          set -e
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm gcc python3 cpio zip ca-certificates
-
-      - name: Clone kernel source
-        run: |-
-          set -e
-          rm -rf kernel_src
-          git clone --depth 1 --branch "${{ inputs.kernel_ref }}" https://android.googlesource.com/kernel/common kernel_src
-
-      - name: Configure and prepare kernel
-        run: |-
-          set -e
-          CFG_SRC=""
-          if [ -f "device_kernel_config" ]; then
-            CFG_SRC="device_kernel_config"
-          elif [ -f "techno-bg7n" ]; then
-            CFG_SRC="techno-bg7n"
-          fi
-
-          rm -rf kernel_src/.config
-          if [ -n "$CFG_SRC" ]; then
-            cp -f "$CFG_SRC" kernel_src/.config
-          fi
-
-          cd kernel_src
-          export ARCH=arm64
-          export LLVM=1
-          export LLVM_IAS=1
-
-          if [ ! -f ".config" ]; then
-            make ARCH=arm64 LLVM=1 defconfig
-          fi
-
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path(".config")
-          drop_keys = [
-              "CONFIG_MT7601U",
-              "CONFIG_CFG80211",
-              "CONFIG_MAC80211",
-              "CONFIG_USB",
-              "CONFIG_USB_SUPPORT",
-              "CONFIG_MODVERSIONS",
-              "CONFIG_FW_LOADER",
-              "CONFIG_UNUSED_KSYMS_WHITELIST",
-              "CONFIG_TRIM_UNUSED_KSYMS",
-              "CONFIG_WERROR",
-              "CONFIG_MODULE_SIG",
-              "CONFIG_MODULE_SIG_ALL",
-              "CONFIG_MODULE_SIG_FORCE",
-              "CONFIG_LOCALVERSION_AUTO",
-          ]
-          lines = [
-              l for l in p.read_text().splitlines()
-              if not any(l.startswith(k + "=") or l.startswith("# " + k + " ") for k in drop_keys)
-          ]
-          lines += [
-              "# CONFIG_MODVERSIONS is not set",
-              "CONFIG_FW_LOADER=y",
-              "CONFIG_NETDEVICES=y",
-              "CONFIG_WIRELESS=y",
-              "CONFIG_WLAN=y",
-              "CONFIG_WLAN_VENDOR_MEDIATEK=y",
-              "CONFIG_USB_SUPPORT=y",
-              "CONFIG_USB=y",
-              "CONFIG_CFG80211=m",
-              "CONFIG_MAC80211=m",
-              "CONFIG_MT7601U=m",
-              "# CONFIG_TRIM_UNUSED_KSYMS is not set",
-              "# CONFIG_WERROR is not set",
-              "# CONFIG_MODULE_SIG is not set",
-              "# CONFIG_LOCALVERSION_AUTO is not set",
-          ]
-          p.write_text("\n".join(lines) + "\n")
-          PY
-
-          printf '%s' "${{ inputs.device_localversion }}" > localversion
-
-          make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts
-
-          KREL="$(make -s ARCH=arm64 LLVM=1 kernelrelease)"
-          echo "KERNELRELEASE=$KREL"
-
-      - name: Build mt7601u.ko
-        run: |-
-          set -e
-          cd kernel_src
-          export ARCH=arm64
-          export LLVM=1
-          export LLVM_IAS=1
-
-          touch Module.symvers
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
-
-          KO_PATH="drivers/net/wireless/mediatek/mt7601u/mt7601u.ko"
-          if [ ! -f "$KO_PATH" ]; then
-            echo "ERROR: mt7601u.ko was not built"
-            find drivers/net/wireless/mediatek -maxdepth 3 || true
+      - name: Locate Device Kernel Config
+        run: |
+          if [ -f "${{ github.workspace }}/device_kernel_config" ]; then
+            cp "${{ github.workspace }}/device_kernel_config" "${{ github.workspace }}/target.config"
+          elif [ -f "${{ github.workspace }}/techno-bg7n" ]; then
+            cp "${{ github.workspace }}/techno-bg7n" "${{ github.workspace }}/target.config"
+          else
+            echo "ERROR: Config file (device_kernel_config or techno-bg7n) not found!"
             exit 1
           fi
 
-          mkdir -p ../pkg
-          cp -f "$KO_PATH" ../pkg/mt7601u.ko
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python3 tar unzip wget xz-utils zstd
 
-      - name: Package and upload mt7601u.ko
-        run: |-
-          set -e
-          cd pkg
-          zip -j ../mt7601u-5.10.237-techno-bg7n.zip mt7601u.ko
+      - name: Setup AOSP Clang Toolchain
+        run: |
+          mkdir -p "${{ github.workspace }}/clang"
+          wget -q https://googlesource.com -O clang.tar.gz || \
+          wget -q https://googlesource.com -O clang.tar.gz
+          tar -xzf clang.tar.gz -C "${{ github.workspace }}/clang"
+          rm -f clang.tar.gz
 
-      - name: Upload artifact
+      - name: Clone Android Common Kernel
+        run: |
+          git clone --depth=1 -b "${{ github.event.inputs.kernel_branch }}" https://googlesource.com "${{ github.workspace }}/kernel"
+
+      - name: Configure Kernel & Lock Dependencies
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          cp "${{ github.workspace }}/target.config" .config
+
+          if [ -n "${{ github.event.inputs.localversion }}" ]; then
+            ./scripts/config --set-str LOCALVERSION "${{ github.event.inputs.localversion }}"
+          fi
+
+          ./scripts/config --enable NET
+          ./scripts/config --enable WIRELESS
+          ./scripts/config --enable NETDEVICES
+          ./scripts/config --enable WLAN
+          ./scripts/config --enable WLAN_VENDOR_MEDIATEK
+          ./scripts/config --enable USB_SUPPORT
+          ./scripts/config --enable USB
+          ./scripts/config --enable CRYPTO
+          ./scripts/config --enable CRYPTO_ARC4
+          ./scripts/config --enable CRYPTO_AES
+          ./scripts/config --enable CRYPTO_CCM
+          ./scripts/config --enable CRYPTO_GCM
+          ./scripts/config --enable CRC32
+
+          grep -q "^CONFIG_CFG80211=y" .config || ./scripts/config --module CFG80211
+          grep -q "^CONFIG_MAC80211=y" .config || ./scripts/config --module MAC80211
+          ./scripts/config --module MT7601U
+
+          export PATH="${{ github.workspace }}/clang/bin:$PATH"
+          make ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
+
+          if ! grep -q "^CONFIG_MT7601U=m" .config; then
+            echo "ERROR: CONFIG_MT7601U=m was dropped!"
+            exit 1
+          fi
+
+      - name: Build Modules
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          export PATH="${{ github.workspace }}/clang/bin:$PATH"
+          export KBUILD_ARGS="ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 KBUILD_MODPOST_WARN=1"
+
+          echo "=========================================="
+          echo "KERNELRELEASE: $(make $KBUILD_ARGS -s kernelrelease)"
+          echo "=========================================="
+
+          make $KBUILD_ARGS -j"$(nproc)" scripts prepare0
+
+          if grep -q "^CONFIG_CFG80211=m" .config; then
+            make $KBUILD_ARGS -j"$(nproc)" M=net/wireless modules
+          fi
+          if grep -q "^CONFIG_MAC80211=m" .config; then
+            make $KBUILD_ARGS -j"$(nproc)" M=net/mac80211 modules
+          fi
+          make $KBUILD_ARGS -j"$(nproc)" M=drivers/net/wireless/mediatek/mt7601u modules
+
+      - name: Collect Outputs & Print Vermagic
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+          find "${{ github.workspace }}/kernel/net/wireless" \
+               "${{ github.workspace }}/kernel/net/mac80211" \
+               "${{ github.workspace }}/kernel/drivers/net/wireless/mediatek/mt7601u" \
+               -name "*.ko" -exec cp {} "${{ github.workspace }}/out/" \; 2>/dev/null || true
+
+          wget -q https://kernel.org -O "${{ github.workspace }}/out/mt7601u.bin"
+
+          echo "=========================================="
+          ls -lh "${{ github.workspace }}/out/"
+          for ko in "${{ github.workspace }}/out/"*.ko; do
+            echo "FILE: $(basename "$ko")"
+            strings "$ko" | grep -E "^vermagic=" || true
+          done
+          echo "=========================================="
+
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mt7601u-5.10.237-techno-bg7n
-          path: mt7601u-5.10.237-techno-bg7n.zip
+          name: mt7601u-tecno-bg7n
+          path: ${{ github.workspace }}/out/*
+          if-no-files-found: error
