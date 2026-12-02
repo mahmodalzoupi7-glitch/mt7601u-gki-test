@@ -80,7 +80,7 @@ jobs:
           export LLVM_IAS=1
           export KBUILD_MODPOST_WARN=1
 
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules || true
+          touch Module.symvers
           make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M="${{ inputs.mt7601_subdir }}" modules
 
           KO_PATH="${{ inputs.mt7601_subdir }}/mt7601u.ko"
