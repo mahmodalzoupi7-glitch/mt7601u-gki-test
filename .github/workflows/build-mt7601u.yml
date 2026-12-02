@@ -25,14 +25,20 @@ jobs:
           git fetch --depth 1 origin 'refs/tags/*5.10.237*:refs/tags/target-5.10.237' || true
           git checkout target-5.10.237 2>/dev/null || true
 
-      - name: Configure kernel and prepare modules
+      - name: Configure kernel for modules
         run: |-
           set -e
-          if [ ! -f device_kernel_config ]; then
-            echo "ERROR: device_kernel_config not found in repository root"
+          CFG_SRC=""
+          if [ -f "device_kernel_config" ]; then
+            CFG_SRC="device_kernel_config"
+          elif [ -f "techno-bg7n" ]; then
+            CFG_SRC="techno-bg7n"
+          else
+            echo "ERROR: kernel config file not found in repository root"
             exit 1
           fi
-          cp -f device_kernel_config kernel_src/.config
+
+          cp -f "$CFG_SRC" kernel_src/.config
           cd kernel_src
           export ARCH=arm64
           export LLVM=1
@@ -49,6 +55,10 @@ jobs:
               "CONFIG_FW_LOADER",
               "CONFIG_UNUSED_KSYMS_WHITELIST",
               "CONFIG_TRIM_UNUSED_KSYMS",
+              "CONFIG_WERROR",
+              "CONFIG_MODULE_SIG",
+              "CONFIG_MODULE_SIG_ALL",
+              "CONFIG_MODULE_SIG_FORCE",
           ]
           lines = [l for l in p.read_text().splitlines() if not any(k in l for k in drop_keys)]
           lines += [
@@ -58,12 +68,14 @@ jobs:
               "CONFIG_MAC80211=m",
               "CONFIG_MT7601U=m",
               "# CONFIG_TRIM_UNUSED_KSYMS is not set",
+              "# CONFIG_WERROR is not set",
+              "# CONFIG_MODULE_SIG is not set",
           ]
           p.write_text("\n".join(lines) + "\n")
           PY
 
           make ARCH=arm64 LLVM=1 olddefconfig
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" scripts prepare
 
       - name: Build mt7601u.ko
         run: |-
@@ -75,11 +87,10 @@ jobs:
           export KBUILD_MODPOST_WARN=1
 
           touch Module.symvers
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules || true
+          make ARCH=arm64 LLVM=1 -j"$(nproc)" KBUILD_MODPOST_WARN=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
           KO_PATH="drivers/net/wireless/mediatek/mt7601u/mt7601u.ko"
           if [ ! -f "$KO_PATH" ]; then
-            ls -la drivers/net/wireless/mediatek/mt7601u || true
             echo "ERROR: mt7601u.ko was not produced"
             exit 1
           fi
