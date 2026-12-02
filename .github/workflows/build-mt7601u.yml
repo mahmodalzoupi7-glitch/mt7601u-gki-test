@@ -14,14 +14,19 @@ jobs:
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y git bc bison flex libssl-dev make libelf-dev wget curl cpio kmod zstd unzip python3
+          sudo apt-get install -y git bc bison flex libssl-dev make libelf-dev wget curl cpio kmod zstd unzip python3 tar xz-utils
 
       - name: Setup Android Clang toolchain
         run: |
           set -e
           mkdir -p ~/toolchain
-          git clone --depth=1 -b clang-r416183b https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
-          CLANG_BIN=$(find ~/toolchain/clang-repo -maxdepth 3 -name "clang" -type f | head -n 1 | xargs dirname)
+          if wget -q --spider https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r416183b.tar.gz; then
+            wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r416183b.tar.gz -O ~/toolchain/clang.tar.gz
+            tar -xzf ~/toolchain/clang.tar.gz -C ~/toolchain
+          else
+            git clone --depth=1 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
+          fi
+          CLANG_BIN=$(find ~/toolchain -maxdepth 4 -name "clang" -type f | head -n 1 | xargs dirname)
           test -n "$CLANG_BIN"
           echo "CLANG_BIN=$CLANG_BIN" >> $GITHUB_ENV
 
