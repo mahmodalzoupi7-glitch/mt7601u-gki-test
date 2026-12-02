@@ -16,11 +16,14 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends git bc bison flex libssl-dev libelf-dev make rsync clang lld llvm python3 cpio zip ca-certificates
 
-      - name: Clone kernel 5.10.237 source
+      - name: Clone kernel 5.10 source
         run: |
           set -e
           rm -rf kernel_src
-          git clone --depth 1 --branch android12-5.10.237 https://android.googlesource.com/kernel/common kernel_src
+          git clone --depth 1 --branch android12-5.10 https://android.googlesource.com/kernel/common kernel_src || git clone --depth 1 https://android.googlesource.com/kernel/common kernel_src
+          cd kernel_src
+          git fetch --depth 1 origin 'refs/tags/*5.10.237*:refs/tags/target-5.10.237' || true
+          git checkout target-5.10.237 2>/dev/null || true
 
       - name: Configure kernel and prepare modules
         run: |
