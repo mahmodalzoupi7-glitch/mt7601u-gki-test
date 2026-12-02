@@ -16,14 +16,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git bc bison flex libssl-dev make libelf-dev wget curl cpio kmod zstd unzip python3
 
-      - name: Verify kernel_config.txt exists
-        run: |
-          set -e
-          if [ ! -f kernel_config.txt ]; then
-            echo "ERROR: kernel_config.txt is missing in repository root!"
-            exit 1
-          fi
-
       - name: Setup Android Clang toolchain
         run: |
           set -e
@@ -43,7 +35,7 @@ jobs:
         run: |
           set -e
           cd ~/kernel_src
-          cp "$GITHUB_WORKSPACE/kernel_config.txt" .config
+          cp arch/arm64/configs/gki_defconfig .config
 
           python3 - <<'EOF'
           with open(".config", "r", encoding="utf-8", errors="ignore") as f:
