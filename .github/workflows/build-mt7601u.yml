@@ -22,16 +22,9 @@ jobs:
       - name: Setup Android Clang r416183b toolchain
         run: |
           mkdir -p ~/toolchain
-          if ! wget -q --show-progress https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master/clang-r416183b.tar.gz -O ~/toolchain/clang.tar.gz; then
-            echo "Fallback to git clone for clang-r416183b..."
-            git clone --depth=1 -b clang-r416183b https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
-            find ~/toolchain/clang-repo -maxdepth 3 -name "clang" -type f | head -n 1 | xargs dirname > ~/toolchain/clang_bin_path.txt
-            echo "CLANG_BIN=$(cat ~/toolchain/clang_bin_path.txt)" >> $GITHUB_ENV
-          else
-            mkdir -p ~/toolchain/clang-r416183b
-            tar -xf ~/toolchain/clang.tar.gz -C ~/toolchain/clang-r416183b
-            echo "CLANG_BIN=$HOME/toolchain/clang-r416183b/bin" >> $GITHUB_ENV
-          fi
+          git clone --depth=1 -b clang-r416183b https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
+          CLANG_BIN=$(find ~/toolchain/clang-repo -maxdepth 3 -name "clang" -type f | head -n 1 | xargs dirname)
+          echo "CLANG_BIN=$CLANG_BIN" >> $GITHUB_ENV
 
       - name: Clone android12-5.10 kernel source
         run: |
@@ -43,7 +36,7 @@ jobs:
           cd ~/kernel_src
           cp "$GITHUB_WORKSPACE/kernel_config.txt" .config
 
-          python3 - <<'EOF'
+          cat <<'EOF' > ~/configure_mt7601u.py
           with open(".config", "r", encoding="utf-8", errors="ignore") as f:
               lines = f.readlines()
 
@@ -78,6 +71,7 @@ jobs:
               f.writelines(out)
           EOF
 
+          python3 ~/configure_mt7601u.py
           export PATH="$CLANG_BIN:$PATH"
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 prepare modules_prepare
@@ -92,7 +86,7 @@ jobs:
         run: |
           mkdir -p ~/out_pkg
           wget -q https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin -O ~/out_pkg/mt7601u.bin || true
-          find ~/kernel_src/drivers/net/wireless -name "*.ko" -exec cp {} ~/out_pkg/ \;
+          find ~/kernel_src/drivers/net/wireless/mediatek/mt7601u -name "mt7601u.ko" -exec cp {} ~/out_pkg/ \;
           ls -lh ~/out_pkg/
 
       - name: Upload artifacts
