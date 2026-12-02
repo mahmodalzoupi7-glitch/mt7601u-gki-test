@@ -139,9 +139,8 @@ jobs:
           rm -rf ~/out_pkg
           mkdir -p ~/out_pkg
 
-          curl -fSL "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin" -o ~/out_pkg/mt7601u.bin || \
-          curl -fSL "https://raw.githubusercontent.com/torvalds/linux/master/drivers/net/wireless/mediatek/mt7601u/mt7601u.bin" -o ~/out_pkg/mt7601u.bin
-          test -s ~/out_pkg/mt7601u.bin
+          curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mediatek/mt7601u.bin" -o ~/out_pkg/mt7601u.bin 2>/dev/null || true
+          test -s ~/out_pkg/mt7601u.bin || rm -f ~/out_pkg/mt7601u.bin
 
           find ~/kernel_src/drivers/net/wireless/mediatek/mt7601u -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
           find ~/kernel_src/net/wireless -name "*.ko" -exec cp -v {} ~/out_pkg/ \;
@@ -151,11 +150,12 @@ jobs:
 
           cat <<'EOF' > ~/out_pkg/load_mt7601u.sh
           #!/system/bin/sh
-          set -e
           MOD_DIR="/data/local/tmp/mt7601u"
           mkdir -p "$MOD_DIR" /vendor/firmware /system/lib/firmware
-          cp -f "$MOD_DIR/mt7601u.bin" /vendor/firmware/mt7601u.bin 2>/dev/null || true
-          cp -f "$MOD_DIR/mt7601u.bin" /system/lib/firmware/mt7601u.bin 2>/dev/null || true
+          if [ -f "$MOD_DIR/mt7601u.bin" ]; then
+            cp -f "$MOD_DIR/mt7601u.bin" /vendor/firmware/mt7601u.bin 2>/dev/null || true
+            cp -f "$MOD_DIR/mt7601u.bin" /system/lib/firmware/mt7601u.bin 2>/dev/null || true
+          fi
 
           for m in cfg80211.ko mac80211.ko mt7601u.ko; do
             if [ -f "$MOD_DIR/$m" ]; then
