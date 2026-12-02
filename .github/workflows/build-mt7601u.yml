@@ -2,6 +2,9 @@ name: Build MT7601U for GKI 5.10 aarch64
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
   build:
@@ -9,34 +12,40 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
+          set -e
           sudo apt-get update
           sudo apt-get install -y git bc bison flex libssl-dev make libelf-dev wget curl cpio kmod zstd unzip python3
 
       - name: Verify kernel_config.txt exists
         run: |
+          set -e
           if [ ! -f kernel_config.txt ]; then
-            echo "ERROR: Upload kernel_config.txt to the repository root first!"
+            echo "ERROR: kernel_config.txt is missing in repository root!"
             exit 1
           fi
 
-      - name: Setup Android Clang r416183b toolchain
+      - name: Setup Android Clang toolchain
         run: |
+          set -e
           mkdir -p ~/toolchain
           git clone --depth=1 -b clang-r416183b https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 ~/toolchain/clang-repo
           CLANG_BIN=$(find ~/toolchain/clang-repo -maxdepth 3 -name "clang" -type f | head -n 1 | xargs dirname)
+          test -n "$CLANG_BIN"
           echo "CLANG_BIN=$CLANG_BIN" >> $GITHUB_ENV
 
       - name: Clone android12-5.10 kernel source
         run: |
+          set -e
           git clone --depth=1 -b android12-5.10-lts https://android.googlesource.com/kernel/common.git ~/kernel_src || \
           git clone --depth=1 -b android12-5.10 https://android.googlesource.com/kernel/common.git ~/kernel_src
 
       - name: Configure kernel for MT7601U
         run: |
+          set -e
           cd ~/kernel_src
           cp "$GITHUB_WORKSPACE/kernel_config.txt" .config
 
-          cat <<'EOF' > ~/configure_mt7601u.py
+          python3 - <<'EOF'
           with open(".config", "r", encoding="utf-8", errors="ignore") as f:
               lines = f.readlines()
 
@@ -71,23 +80,30 @@ jobs:
               f.writelines(out)
           EOF
 
-          python3 ~/configure_mt7601u.py
           export PATH="$CLANG_BIN:$PATH"
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 prepare modules_prepare
 
-      - name: Build mt7601u.ko
+      - name: Build wireless and MT7601U modules
         run: |
+          set -e
           cd ~/kernel_src
           export PATH="$CLANG_BIN:$PATH"
+          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=net/wireless modules || true
+          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=net/mac80211 modules || true
           make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 M=drivers/net/wireless/mediatek/mt7601u modules
 
       - name: Collect mt7601u.ko and mt7601u.bin
         run: |
+          set -e
           mkdir -p ~/out_pkg
-          wget -q https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin -O ~/out_pkg/mt7601u.bin || true
+          wget -q https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mt7601u.bin -O ~/out_pkg/mt7601u.bin
+          test -s ~/out_pkg/mt7601u.bin
           find ~/kernel_src/drivers/net/wireless/mediatek/mt7601u -name "mt7601u.ko" -exec cp {} ~/out_pkg/ \;
+          find ~/kernel_src/net/wireless -name "cfg80211.ko" -exec cp {} ~/out_pkg/ \; || true
+          find ~/kernel_src/net/mac80211 -name "mac80211.ko" -exec cp {} ~/out_pkg/ \; || true
           ls -lh ~/out_pkg/
+          test -f ~/out_pkg/mt7601u.ko
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
