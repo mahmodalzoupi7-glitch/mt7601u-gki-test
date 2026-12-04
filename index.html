@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="description" content="واجهة محلية لعرض وتحليل جرد الشبكة وأجهزة USB على Android.">
+  <title>مدقّق الشبكة المحلي</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#home" aria-label="مدقّق الشبكة المحلي، الرئيسية">
+        <span class="brand-mark" aria-hidden="true">◈</span>
+        <span>جرد الشبكة المحلي</span>
+      </a>
+      <span class="privacy"><span class="privacy-dot"></span> يعمل داخل متصفحك فقط</span>
+    </div>
+  </header>
+
+  <main class="container" id="home">
+    <section class="hero">
+      <p class="eyebrow">Android · قراءة فقط</p>
+      <h1>افهم ما يراه جهازك</h1>
+      <p class="intro">الصق مخرجات <code>scripts/net-audit.sh</code> لعرض ملخص واضح لواجهات الشبكة وأجهزة USB والوحدات. لا تُرسل البيانات إلى أي خادم.</p>
+    </section>
+
+    <section class="panel input-panel" aria-labelledby="input-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">الخطوة ١</p>
+          <h2 id="input-title">أدخل نتائج الفحص</h2>
+        </div>
+        <button class="button button-quiet" id="clear-button" type="button">مسح</button>
+      </div>
+      <label class="sr-only" for="audit-input">مخرجات سكربت جرد الشبكة</label>
+      <textarea id="audit-input" spellcheck="false" placeholder="الصق هنا النص الناتج من تشغيل scripts/net-audit.sh…"></textarea>
+      <div class="input-footer">
+        <p class="hint">شغّل السكربت على جهازك، ثم انسخ المخرجات والصقها هنا.</p>
+        <button class="button button-primary" id="analyze-button" type="button">تحليل النتائج <span aria-hidden="true">←</span></button>
+      </div>
+      <p class="privacy-note">تنبيه خصوصية: قد تتضمن النتائج عناوين IP وMAC وأسماء أجهزة. لا تشاركها قبل مراجعتها.</p>
+    </section>
+
+    <section class="results" id="results" aria-live="polite" hidden>
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">الخطوة ٢</p>
+          <h2>ملخص الجرد</h2>
+        </div>
+        <span class="local-badge">محلي</span>
+      </div>
+      <div class="summary-grid" id="summary-grid"></div>
+      <div class="panel details-panel">
+        <h3>تفاصيل المخرجات</h3>
+        <div id="details" class="details-list"></div>
+      </div>
+    </section>
+
+    <section class="notice" aria-label="حدود التحليل">
+      <span class="notice-icon" aria-hidden="true">ⓘ</span>
+      <p><strong>مهم:</strong> هذه الأداة تعرض بيانات الجرد التي يوفرها النظام؛ لا تختبر الاتصال ولا تفعّل وضع المراقبة ولا تثبّت تعريفات. ظهور موزّع USB وحده لا يثبت أن محول Wi-Fi تعرّف عليه Android.</p>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <span>أداة محلية للقراءة فقط</span>
+    <span>لا رفع للبيانات · لا طلبات شبكة</span>
+  </footer>
+</body>
+</html>
